@@ -249,6 +249,8 @@ index.js                  # HTTP server entry; listens on PORT (default 3000)
 app.js                    # simpleexpress createApp(import.meta.dirname), exports app
 openapi.json              # upstream Petstore OpenAPI document (verbatim)
 plan.md                   # implementation milestone plan
+.c8rc.json                # coverage reports and 90% minimum gates
+.github/workflows/ci.yml  # test matrix and coverage pipeline
 routes/
   docs/index.js           # /docs Swagger UI and /openapi.json copy
   oauth/index.js          # local implicit-grant login page
@@ -272,6 +274,12 @@ test/
   store.test.js           # inventory and orders
   user.test.js            # user CRUD, XML, form bodies, login
   end-to-end.test.js      # full flow and restart persistence
+  edge-cases.test.js      # malformed bodies, optional fields, token edge cases
+  handlers.test.js        # invalid input and error propagation paths
+  middleware.test.js      # logger, 404, and error middleware behavior
+  respond.test.js         # JSON/XML serialization and coercion helpers
+  server.test.js          # server bootstrap smoke coverage
+  store-edge.test.js      # filesystem failure and auth store edges
 ```
 
 `simpleexpress` auto-loads `routes/`, `middleware/`, and `plugins/` by filename,
@@ -283,14 +291,22 @@ placed under `app.locals.plugins`.
 
 ```bash
 npm test
+npm run test:coverage
 ```
 
 The suite uses Node's built-in test runner and temporary `DATA_DIR` directories,
 so tests do not touch `./data`. It covers storage and atomic persistence,
 first-start seeding and restart behavior, auth enforcement, request and response
 validation, JSON/XML negotiation and form coercion, OAuth login, Swagger UI,
-every pet/store/user operation, image upload, malformed input, and an
-end-to-end flow that verifies records survive a storage restart.
+every pet/store/user operation, image upload, malformed input, handler error
+paths, middleware behavior, and an end-to-end flow that verifies records survive
+a storage restart.
+
+`npm run test:coverage` uses c8 and fails when statements, branches, functions,
+or lines fall below **90%**. It writes a text report and `coverage/lcov.info`.
+The GitHub Actions workflow in `.github/workflows/ci.yml` runs the tests on
+Node.js 20, 22, and 24, runs the coverage gate on Node.js 24, and uploads the
+lcov report as a build artifact.
 
 ## Environment variables
 
@@ -323,3 +339,5 @@ end-to-end flow that verifies records survive a storage restart.
 - Added token login/logout and local implicit OAuth2 login for Swagger UI.
 - Added Swagger UI at `/docs` and spec serving at `/openapi.json`.
 - Added full integration and end-to-end test coverage with `node --test`.
+- Added c8 coverage gates requiring at least 90% statements, branches,
+  functions, and lines, plus a GitHub Actions CI coverage pipeline.

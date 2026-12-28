@@ -114,3 +114,14 @@ Branch: `milestone-6-release`
 - Add complete end-to-end test coverage across resources, seeding, restart
   persistence, and content negotiation.
 - Final lint/format/build verification and release notes in README.
+
+### M7 — Test coverage and CI gates
+Branch: `milestone-7-coverage`
+- Add edge-case and unit coverage for serialization, middleware, handler error
+  paths, storage failures, OAuth validation, logout token handling, and server
+  bootstrap.
+- Add a `test:coverage` script using c8 with at least 90% coverage required for
+  statements, branches, functions, and lines.
+- Add a GitHub Actions workflow that runs the test suite on Node.js 20, 22, and
+  24 and enforces the coverage gate on pushes and pull requests.
+- Upload the generated `coverage/lcov.info` report as a CI artifact.
