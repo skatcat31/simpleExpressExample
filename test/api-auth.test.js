@@ -229,7 +229,7 @@ test('OAuth implicit login page issues redirect tokens for Swagger UI', async ()
   const passedSecurity = await request('/api/v3/store/inventory', {
     headers: { api_key: token },
   });
-  assert.equal(passedSecurity.status, 404);
+  assert.equal(passedSecurity.status, 200);
 
   const badLogin = await request('/api/v3/oauth/authorize', {
     method: 'POST',
