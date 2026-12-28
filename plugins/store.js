@@ -159,7 +159,7 @@ export class FileStore {
   async listKeys(collection) {
     const entries = await readdir(this.collectionDir(collection), { withFileTypes: true });
     return entries
-      .filter((entry) => entry.isFile() && entry.name.endsWith('.json') && !entry.name.startsWith('.'))
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.json'))
       .map((entry) => decodeKey(entry.name))
       .sort((a, b) => a.localeCompare(b));
   }

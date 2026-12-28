@@ -13,7 +13,15 @@ export function createAuth(storeInstance, options = {}) {
       if (typeof username !== 'string' || typeof password !== 'string') {
         return undefined;
       }
-      const user = await storeInstance.get('users', username);
+      let user;
+      try {
+        user = await storeInstance.get('users', username);
+      } catch (error) {
+        if (error instanceof TypeError) {
+          return undefined;
+        }
+        throw error;
+      }
       if (!user || user.password !== password) {
         return undefined;
       }

@@ -48,7 +48,8 @@ middleware/
   00-access-logger.js    # simple request logging example
   10-body.js             # JSON, urlencoded, raw binary, XML body parsing
   20-openapi.js          # express-openapi-validator + security handlers
-  90-errors.js           # after: true — JSON/XML errors and 404
+  80-not-found.js        # after: true — negotiated 404 response
+  90-errors.js           # after: true — negotiated JSON/XML errors
 plugins/
   store.js               # file-backed collections, seeding, atomic writes
   auth.js                # session token issue/verify/revoke
