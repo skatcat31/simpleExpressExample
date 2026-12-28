@@ -122,9 +122,9 @@ test('security handlers enforce api_key and bearer tokens', async () => {
   const withKey = await request('/api/v3/store/inventory', {
     headers: { api_key: token },
   });
-  // The store route is not implemented until M4; passing security gets us past 401.
-  assert.equal(withKey.status, 404);
-  assert.match((await withKey.json()).message, /Not found/);
+  // Passing security gets us past 401 whether or not the store route is mounted yet.
+  assert.notEqual(withKey.status, 401);
+  assert.ok([200, 404].includes(withKey.status));
 });
 
 test('request validation runs after auth and supports JSON and XML bodies', async () => {
@@ -160,8 +160,8 @@ test('request validation runs after auth and supports JSON and XML bodies', asyn
     body:
       '<pet><name>XML Pet</name><photoUrls><photoUrl>https://a.test/x.jpg</photoUrl></photoUrls></pet>',
   });
-  // Valid request passes validation and reaches the not-yet-implemented Pet route (M3).
-  assert.equal(validXml.status, 404);
+  // A valid XML request passes validation and reaches the Pet route.
+  assert.equal(validXml.status, 200);
 
   const malformedXml = await request('/api/v3/pet', {
     method: 'POST',
