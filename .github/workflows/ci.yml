@@ -13,15 +13,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  discover:
+    name: Discover examples
+    runs-on: ubuntu-latest
+    outputs:
+      examples: ${{ steps.find.outputs.examples }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Find example folders
+        id: find
+        run: |
+          examples=$(find . -mindepth 2 -maxdepth 2 -name package.json \
+            -not -path '*/node_modules/*' \
+            -printf '%h\n' | sed 's|^\./||' | sort -u \
+            | jq -R -s -c 'split("\n") | map(select(length > 0))')
+          echo "examples=$examples" >> "$GITHUB_OUTPUT"
+          echo "Discovered examples: $examples"
+
   test:
-    name: Tests (Node ${{ matrix.node-version }})
+    name: ${{ matrix.example }} tests (Node ${{ matrix.node-version }})
+    needs: discover
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: petshop
+        working-directory: ${{ matrix.example }}
     strategy:
       fail-fast: false
       matrix:
+        example: ${{ fromJson(needs.discover.outputs.examples) }}
         node-version: ['20', '22', '24']
     steps:
       - name: Check out repository
@@ -32,7 +53,7 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
-          cache-dependency-path: petshop/package-lock.json
+          cache-dependency-path: ${{ matrix.example }}/package-lock.json
 
       - name: Install dependencies
         run: npm ci
@@ -41,11 +62,16 @@ jobs:
         run: npm test
 
   coverage:
-    name: Coverage (minimum 90%)
+    name: ${{ matrix.example }} coverage (minimum 90%)
+    needs: discover
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: petshop
+        working-directory: ${{ matrix.example }}
+    strategy:
+      fail-fast: false
+      matrix:
+        example: ${{ fromJson(needs.discover.outputs.examples) }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -55,7 +81,7 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: petshop/package-lock.json
+          cache-dependency-path: ${{ matrix.example }}/package-lock.json
 
       - name: Install dependencies
         run: npm ci
@@ -67,6 +93,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: coverage-report
-          path: petshop/coverage/lcov.info
+          name: coverage-report-${{ matrix.example }}
+          path: ${{ matrix.example }}/coverage/lcov.info
           if-no-files-found: warn
