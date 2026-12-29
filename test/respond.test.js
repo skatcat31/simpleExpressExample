@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import {
   coerceFormBody,
   parseXmlBody,
+  sanitizeUser,
   send,
   sendError,
   serializeXml,
@@ -165,6 +166,27 @@ test('wantsXml, send, and sendError negotiate response content', () => {
     { type: 'application/json' },
     { send: '{"message":"missing"}' },
   ]);
+});
+
+test('sanitizeUser strips secrets, delete markers, and stray fields', () => {
+  const user = {
+    id: 1,
+    username: 'ada',
+    password: 'scrypt$16384$8$1$aa$bb',
+    firstName: 'Ada',
+    deleted: true,
+    deletedAt: '2026-01-01T00:00:00.000Z',
+    stray: 'x',
+  };
+  assert.deepEqual(sanitizeUser(user), {
+    id: 1,
+    username: 'ada',
+    firstName: 'Ada',
+  });
+  // Non-object values pass through untouched.
+  assert.equal(sanitizeUser(null), null);
+  assert.equal(sanitizeUser('text'), 'text');
+  assert.deepEqual(sanitizeUser([1, 2]), [1, 2]);
 });
 
 test('parseXmlBody coerces known types and normalizes Pet XML', () => {

@@ -30,9 +30,11 @@ function request(target, options = {}) {
 }
 
 async function login(username = 'user1', password = 'password') {
-  const response = await request(
-    `/api/v3/user/login?username=${encodeURIComponent(username)}&password=${encodeURIComponent(password)}`,
-  );
+  const response = await request('/api/v3/user/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  });
   assert.equal(response.status, 200);
   return response.json();
 }

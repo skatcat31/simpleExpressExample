@@ -13,7 +13,7 @@ const router = Router();
 
 router.post('/', createUser);
 router.post('/createWithList', createUsersWithListInput);
-router.get('/login', login);
+router.post('/login', login);
 router.get('/logout', logout);
 router.get('/:username', getUserByName);
 router.put('/:username', updateUser);

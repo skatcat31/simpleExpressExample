@@ -20,7 +20,11 @@ before(async () => {
     server = app.listen(0, '127.0.0.1', resolve);
   });
   baseUrl = `http://127.0.0.1:${server.address().port}`;
-  const login = await request('/api/v3/user/login?username=user1&password=password');
+  const login = await request('/api/v3/user/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'user1', password: 'password' }),
+  });
   assert.equal(login.status, 200);
   token = await login.json();
 });

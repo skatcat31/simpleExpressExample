@@ -112,13 +112,26 @@ router.post('/authorize', async (req, res, next) => {
     const username = typeof req.body.username === 'string' ? req.body.username : '';
     const password = typeof req.body.password === 'string' ? req.body.password : '';
     const { auth } = req.app.locals.plugins;
+
+    // Honor (and validate) the requested scope so clients can obtain a
+    // lower-privilege token; unknown scopes are rejected.
+    const requestedScopes = auth.parseScopes(params.scope);
+    if (requestedScopes === undefined) {
+      res.status(400).type('text/plain').send('Invalid scope');
+      return;
+    }
+
     const user = await auth.verify(username, password);
     if (!user) {
       res.status(401).type('text/html').send(renderForm(params, { username, error: 'Invalid username/password supplied' }));
       return;
     }
 
-    const session = await auth.createSession(user.username);
+    const session = await auth.createSession(user.username, requestedScopes);
+    if (!session) {
+      res.status(400).type('text/plain').send('Invalid scope');
+      return;
+    }
     const expiresIn = Math.floor(
       (Date.parse(session.expiresAt) - Date.parse(session.createdAt)) / 1000,
     );

@@ -125,3 +125,36 @@ Branch: `milestone-7-coverage`
 - Add a GitHub Actions workflow that runs the test suite on Node.js 20, 22, and
   24 and enforces the coverage gate on pushes and pull requests.
 - Upload the generated `coverage/lcov.info` report as a CI artifact.
+
+---
+
+## Addendum — Hardened Security Directive (post-2.0.0)
+
+The project now requires **hardened security and industry-standard user
+protections** (OWASP-aligned). This supersedes constraints stated above;
+milestones M1–M7 remain as the historical record of the v2 build.
+
+- The decision to keep the checked-in upstream `openapi.json` **verbatim no
+  longer holds**. The spec is intentionally modified to enforce the hardened
+  behavior: credentials move from query parameters to a `POST` login body,
+  user-account operations declare `security`, response schemas never expose
+  passwords, and pet operations declare least-privilege scopes. Deviations are
+  documented in the README ("Spec deviations from upstream Petstore").
+- Industry-standard user protections now in force:
+  - scrypt password hashing (self-describing records; startup migration of
+    legacy plaintext); passwords are never returned in JSON or XML.
+  - Authentication required on every `/user` operation except registration
+    and login; update/delete are owner-only; access to another user's account
+    returns `404` (no enumeration); there is no admin role.
+  - Soft deletes: the record is marked, sessions are revoked immediately, and
+    the account 404s everywhere thereafter.
+  - Mass-assignment allowlists; ids are always server-assigned.
+  - Opaque server-side sessions with `read:pets` / `write:pets` scopes;
+    insufficient scope returns `403`.
+  - Per-IP rate limiting on credential endpoints (`429` + `Retry-After`).
+  - Baseline response security headers (CSP, `nosniff`, framing/referrer
+    policies); `X-Powered-By` disabled; passwords redacted from access logs.
+- Pets and orders remain a shared petstore catalog with no per-user ownership.
+  That is a deliberate product decision (the canonical Petstore data model),
+  not a security gap: all pet/store writes already require an authenticated,
+  appropriately scoped session.

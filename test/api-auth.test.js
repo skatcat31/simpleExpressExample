@@ -31,9 +31,11 @@ function request(target, options = {}) {
 }
 
 async function login(username = 'user1', password = 'password') {
-  const response = await request(
-    `/api/v3/user/login?username=${encodeURIComponent(username)}&password=${encodeURIComponent(password)}`,
-  );
+  const response = await request('/api/v3/user/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  });
   assert.equal(response.status, 200);
   return response.json();
 }
@@ -68,7 +70,11 @@ test('XML helper parses and serializes Pet payloads', () => {
 });
 
 test('login issues JSON and XML tokens with spec headers', async () => {
-  const jsonResponse = await request('/api/v3/user/login?username=user1&password=password');
+  const jsonResponse = await request('/api/v3/user/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'user1', password: 'password' }),
+  });
   assert.equal(jsonResponse.status, 200);
   assert.match(jsonResponse.headers.get('content-type'), /^application\/json/);
   assert.equal(jsonResponse.headers.get('x-rate-limit'), '1000');
@@ -77,8 +83,10 @@ test('login issues JSON and XML tokens with spec headers', async () => {
   const token = await jsonResponse.json();
   assert.match(token, /^[0-9a-f]{64}$/);
 
-  const xmlResponse = await request('/api/v3/user/login?username=theUser&password=12345', {
-    headers: { Accept: 'application/xml' },
+  const xmlResponse = await request('/api/v3/user/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/xml' },
+    body: JSON.stringify({ username: 'theUser', password: '12345' }),
   });
   assert.equal(xmlResponse.status, 200);
   assert.match(xmlResponse.headers.get('content-type'), /^application\/xml/);
@@ -86,19 +94,37 @@ test('login issues JSON and XML tokens with spec headers', async () => {
 });
 
 test('login failures return JSON or XML based on Accept', async () => {
-  const jsonResponse = await request('/api/v3/user/login?username=user1&password=wrong');
+  const jsonResponse = await request('/api/v3/user/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'user1', password: 'wrong' }),
+  });
   assert.equal(jsonResponse.status, 400);
   assert.deepEqual(await jsonResponse.json(), { message: 'Invalid username/password supplied' });
 
-  const xmlResponse = await request('/api/v3/user/login?username=user1&password=wrong', {
-    headers: { Accept: 'application/xml' },
+  const xmlResponse = await request('/api/v3/user/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/xml' },
+    body: JSON.stringify({ username: 'user1', password: 'wrong' }),
   });
   assert.equal(xmlResponse.status, 400);
   assert.match(xmlResponse.headers.get('content-type'), /^application\/xml/);
   assert.match(await xmlResponse.text(), /<error><message>Invalid username\/password supplied<\/message><\/error>/);
 
-  const missing = await request('/api/v3/user/login');
+  // A POST without a content type is rejected by the body middleware...
+  const noContentType = await request('/api/v3/user/login', { method: 'POST' });
+  assert.equal(noContentType.status, 415);
+
+  // ...and an empty JSON body fails spec validation.
+  const missing = await request('/api/v3/user/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
   assert.equal(missing.status, 400);
+
+  const legacyGet = await request('/api/v3/user/login?username=user1&password=password');
+  assert.equal(legacyGet.status, 405);
 });
 
 test('security handlers enforce api_key and bearer tokens', async () => {

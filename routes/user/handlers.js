@@ -1,3 +1,14 @@
+import { hashPassword } from '../../plugins/passwords.js';
+import { sanitizeUser } from '../../plugins/respond.js';
+
+const MIN_PASSWORD_LENGTH = 8;
+// Fields a client may set when creating an account. Everything else (id,
+// deleted markers, unknown keys) is stripped: no mass assignment.
+const USER_CREATE_FIELDS = ['firstName', 'lastName', 'email', 'phone', 'userStatus'];
+// Fields a client may change on their own account. The username is immutable
+// and the id is server-assigned.
+const USER_UPDATE_FIELDS = ['firstName', 'lastName', 'email', 'phone', 'userStatus'];
+
 function validUsername(username) {
   return (
     typeof username === 'string' &&
@@ -14,6 +25,30 @@ function validUserBody(body) {
   return body !== null && typeof body === 'object' && !Array.isArray(body) && !Buffer.isBuffer(body);
 }
 
+function validPassword(password) {
+  return typeof password === 'string' && password.length >= MIN_PASSWORD_LENGTH;
+}
+
+function pickFields(source, fields) {
+  const picked = {};
+  for (const field of fields) {
+    if (source[field] !== undefined) {
+      picked[field] = source[field];
+    }
+  }
+  return picked;
+}
+
+function notFound(respond, req, res) {
+  // Same response for missing, deleted, and other-user accounts so the API
+  // never confirms whether a username exists or who owns it.
+  respond.sendError(req, res, 404, { message: 'User not found' });
+}
+
+function unauthorized(respond, req, res) {
+  respond.sendError(req, res, 401, { message: 'Invalid or missing bearer token' });
+}
+
 export async function createUser(req, res, next) {
   try {
     const { store, respond } = req.app.locals.plugins;
@@ -21,21 +56,29 @@ export async function createUser(req, res, next) {
       respond.sendError(req, res, 400, { message: 'Invalid input' });
       return;
     }
-    const user = { ...req.body };
-    if (!validUsername(user.username)) {
+    const input = req.body;
+    if (!validUsername(input.username)) {
       respond.sendError(req, res, 400, { message: 'Invalid username supplied' });
       return;
     }
-    if (await store.has('users', user.username)) {
+    if (!validPassword(input.password)) {
+      respond.sendError(req, res, 400, { message: 'Invalid input' });
+      return;
+    }
+    if (await store.has('users', input.username)) {
       respond.sendError(req, res, 400, { message: 'User already exists' });
       return;
     }
-    if (user.id === undefined) {
-      user.id = await store.nextId('users');
-    }
+
+    const user = {
+      username: input.username,
+      id: await store.nextId('users'),
+      password: await hashPassword(input.password),
+      ...pickFields(input, USER_CREATE_FIELDS),
+    };
 
     await store.put('users', user.username, user);
-    respond.send(req, res, 200, user, 'User');
+    respond.send(req, res, 200, sanitizeUser(user), 'User');
   } catch (error) {
     next(error);
   }
@@ -44,6 +87,11 @@ export async function createUser(req, res, next) {
 export async function createUsersWithListInput(req, res, next) {
   try {
     const { store, respond } = req.app.locals.plugins;
+    // Bulk account creation requires an authenticated session.
+    if (!req.session) {
+      unauthorized(respond, req, res);
+      return;
+    }
     const list = req.body;
     if (!Array.isArray(list) || list.length === 0) {
       respond.sendError(req, res, 400, { message: 'Invalid input' });
@@ -52,7 +100,7 @@ export async function createUsersWithListInput(req, res, next) {
 
     const seen = new Set();
     for (const item of list) {
-      if (!validUserBody(item) || !validUsername(item.username)) {
+      if (!validUserBody(item) || !validUsername(item.username) || !validPassword(item.password)) {
         respond.sendError(req, res, 400, { message: 'Invalid username supplied' });
         return;
       }
@@ -66,15 +114,17 @@ export async function createUsersWithListInput(req, res, next) {
     let nextId = await store.nextId('users');
     const created = [];
     for (const item of list) {
-      const user = { ...item };
-      if (user.id === undefined) {
-        user.id = nextId;
-        nextId += 1;
-      }
+      const user = {
+        username: item.username,
+        id: nextId,
+        password: await hashPassword(item.password),
+        ...pickFields(item, USER_CREATE_FIELDS),
+      };
+      nextId += 1;
       await store.put('users', user.username, user);
       created.push(user);
     }
-    respond.send(req, res, 200, created[0], 'User');
+    respond.send(req, res, 200, sanitizeUser(created[0]), 'User');
   } catch (error) {
     next(error);
   }
@@ -83,17 +133,21 @@ export async function createUsersWithListInput(req, res, next) {
 export async function getUserByName(req, res, next) {
   try {
     const { store, respond } = req.app.locals.plugins;
+    if (!req.session) {
+      unauthorized(respond, req, res);
+      return;
+    }
     const username = req.params.username;
     if (!validUsername(username)) {
       respond.sendError(req, res, 400, { message: 'Invalid username supplied' });
       return;
     }
     const user = await store.get('users', username);
-    if (!user) {
-      respond.sendError(req, res, 404, { message: 'User not found' });
+    if (!user || user.deleted) {
+      notFound(respond, req, res);
       return;
     }
-    respond.send(req, res, 200, user, 'User');
+    respond.send(req, res, 200, sanitizeUser(user), 'User');
   } catch (error) {
     next(error);
   }
@@ -102,14 +156,24 @@ export async function getUserByName(req, res, next) {
 export async function updateUser(req, res, next) {
   try {
     const { store, respond } = req.app.locals.plugins;
+    if (!req.session) {
+      unauthorized(respond, req, res);
+      return;
+    }
     const username = req.params.username;
     if (!validUsername(username)) {
       respond.sendError(req, res, 400, { message: 'Invalid username supplied' });
       return;
     }
     const existing = await store.get('users', username);
-    if (!existing) {
-      respond.sendError(req, res, 404, { message: 'User not found' });
+    if (!existing || existing.deleted) {
+      notFound(respond, req, res);
+      return;
+    }
+    // Accounts are only modifiable by the user who owns them; there is no
+    // admin role. Other usernames resolve to 404.
+    if (req.session.username !== username) {
+      notFound(respond, req, res);
       return;
     }
     if (!validUserBody(req.body)) {
@@ -117,7 +181,16 @@ export async function updateUser(req, res, next) {
       return;
     }
 
-    const updated = { ...existing, ...req.body, username };
+    const update = pickFields(req.body, USER_UPDATE_FIELDS);
+    if (req.body.password !== undefined) {
+      if (!validPassword(req.body.password)) {
+        respond.sendError(req, res, 400, { message: 'Invalid input' });
+        return;
+      }
+      update.password = await hashPassword(req.body.password);
+    }
+
+    const updated = { ...existing, ...update, username };
     await store.put('users', username, updated);
     res.status(200).end();
   } catch (error) {
@@ -127,17 +200,32 @@ export async function updateUser(req, res, next) {
 
 export async function deleteUser(req, res, next) {
   try {
-    const { store, respond } = req.app.locals.plugins;
+    const { store, auth, respond } = req.app.locals.plugins;
+    if (!req.session) {
+      unauthorized(respond, req, res);
+      return;
+    }
     const username = req.params.username;
     if (!validUsername(username)) {
       respond.sendError(req, res, 400, { message: 'Invalid username supplied' });
       return;
     }
-    const deleted = await store.delete('users', username);
-    if (!deleted) {
-      respond.sendError(req, res, 404, { message: 'User not found' });
+    const existing = await store.get('users', username);
+    if (!existing || existing.deleted) {
+      notFound(respond, req, res);
       return;
     }
+    if (req.session.username !== username) {
+      notFound(respond, req, res);
+      return;
+    }
+
+    // Soft delete: mark the account, keep the record, and kill its sessions.
+    // Deleted accounts resolve to 404 everywhere and can never log in again.
+    existing.deleted = true;
+    existing.deletedAt = new Date().toISOString();
+    await store.put('users', username, existing);
+    await auth.revokeUser(username);
     res.status(200).end();
   } catch (error) {
     next(error);
