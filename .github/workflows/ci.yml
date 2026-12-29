@@ -16,6 +16,9 @@ jobs:
   test:
     name: Tests (Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: petshop
     strategy:
       fail-fast: false
       matrix:
@@ -29,6 +32,7 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
+          cache-dependency-path: petshop/package-lock.json
 
       - name: Install dependencies
         run: npm ci
@@ -39,6 +43,9 @@ jobs:
   coverage:
     name: Coverage (minimum 90%)
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: petshop
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -48,6 +55,7 @@ jobs:
         with:
           node-version: '24'
           cache: npm
+          cache-dependency-path: petshop/package-lock.json
 
       - name: Install dependencies
         run: npm ci
@@ -60,5 +68,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: coverage-report
-          path: coverage/lcov.info
+          path: petshop/coverage/lcov.info
           if-no-files-found: warn

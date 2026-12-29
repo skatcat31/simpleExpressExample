@@ -17,6 +17,8 @@ files with one JSON file per record.
 
 ## Quick start
 
+All commands below run from this example's directory (`petshop/`):
+
 ```bash
 npm install
 npm start
