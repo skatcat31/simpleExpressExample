@@ -88,6 +88,23 @@ function renderOrder(order) {
   return element('order', content);
 }
 
+// Fields that are safe to expose in User responses. Everything else
+// (password hash, soft-delete markers, and any stray field) is stripped.
+const USER_RESPONSE_FIELDS = ['id', 'username', 'firstName', 'lastName', 'email', 'phone', 'userStatus'];
+
+export function sanitizeUser(user) {
+  if (user === null || typeof user !== 'object' || Array.isArray(user)) {
+    return user;
+  }
+  const safe = {};
+  for (const field of USER_RESPONSE_FIELDS) {
+    if (user[field] !== undefined) {
+      safe[field] = user[field];
+    }
+  }
+  return safe;
+}
+
 function renderUser(user) {
   let content = '';
   if (user?.id !== undefined && user?.id !== null) content += element('id', scalar(user.id));
@@ -101,9 +118,6 @@ function renderUser(user) {
     content += element('lastName', scalar(user.lastName));
   }
   if (user?.email !== undefined && user?.email !== null) content += element('email', scalar(user.email));
-  if (user?.password !== undefined && user?.password !== null) {
-    content += element('password', scalar(user.password));
-  }
   if (user?.phone !== undefined && user?.phone !== null) content += element('phone', scalar(user.phone));
   if (user?.userStatus !== undefined && user?.userStatus !== null) {
     content += element('userStatus', scalar(user.userStatus));
@@ -308,5 +322,6 @@ export default {
   serializeXml,
   parseXmlBody,
   coerceFormBody,
+  sanitizeUser,
   wantsXml,
 };

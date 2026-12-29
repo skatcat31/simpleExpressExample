@@ -21,6 +21,12 @@ function unauthorized(message) {
   return error;
 }
 
+function forbidden(message) {
+  const error = new Error(message);
+  error.status = 403;
+  return error;
+}
+
 const validatorStack = OpenApiValidator.middleware({
   apiSpec: path.join(import.meta.dirname, '..', 'openapi.json'),
   validateRequests: true,
@@ -33,14 +39,22 @@ const validatorStack = OpenApiValidator.middleware({
         if (!session) {
           throw unauthorized('Invalid or missing api_key');
         }
+        req.session = session;
         return true;
       },
-      petstore_auth: async (req) => {
+      petstore_auth: async (req, requiredScopes) => {
         const token = getBearerToken(req);
         const session = await req.app.locals.plugins.auth.getSession(token);
         if (!session) {
           throw unauthorized('Invalid or missing bearer token');
         }
+        // Least privilege: the operation's declared scopes must all be held
+        // by the session (express-openapi-validator passes them in).
+        const required = Array.isArray(requiredScopes) ? requiredScopes : [];
+        if (!required.every((scope) => session.scopes?.includes(scope))) {
+          throw forbidden('Insufficient scope for this operation');
+        }
+        req.session = session;
         return true;
       },
     },

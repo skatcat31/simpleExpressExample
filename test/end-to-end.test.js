@@ -33,9 +33,11 @@ function request(target, options = {}) {
 }
 
 async function login(username, password) {
-  return request(
-    `/api/v3/user/login?username=${encodeURIComponent(username)}&password=${encodeURIComponent(password)}`,
-  );
+  return request('/api/v3/user/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  });
 }
 
 test('end-to-end Petstore flow persists across a storage restart', async () => {
@@ -100,7 +102,7 @@ test('end-to-end Petstore flow persists across a storage restart', async () => {
 
   const listUsers = await request('/api/v3/user/createWithList', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { ...authHeaders, 'Content-Type': 'application/json' },
     body: JSON.stringify([
       { username: 'e2e1', firstName: 'E2E', password: 'first-pass' },
       { username: 'e2e2', firstName: 'Second', password: 'second-pass' },
@@ -109,9 +111,11 @@ test('end-to-end Petstore flow persists across a storage restart', async () => {
   assert.equal(listUsers.status, 200);
   assert.equal((await listUsers.json()).username, 'e2e1');
 
+  // Only the account owner may update it.
+  const e2e1Token = await (await login('e2e1', 'first-pass')).json();
   const update = await request('/api/v3/user/e2e1', {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { Authorization: `Bearer ${e2e1Token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ password: 'changed-pass', email: 'e2e1@example.com' }),
   });
   assert.equal(update.status, 200);
@@ -119,9 +123,11 @@ test('end-to-end Petstore flow persists across a storage restart', async () => {
   assert.equal((await login('e2e1', 'first-pass')).status, 400);
   assert.equal((await login('e2e1', 'changed-pass')).status, 200);
 
-  const fetchedUser = await request('/api/v3/user/e2e1');
+  const fetchedUser = await request('/api/v3/user/e2e1', { headers: authHeaders });
   assert.equal(fetchedUser.status, 200);
-  assert.equal((await fetchedUser.json()).email, 'e2e1@example.com');
+  const fetchedJson = await fetchedUser.json();
+  assert.equal(fetchedJson.email, 'e2e1@example.com');
+  assert.equal('password' in fetchedJson, false);
 
   const fileInfo = await stat(path.join(dataDir, 'pets', `${petId}.json`));
   assert.ok(fileInfo.isFile());
@@ -133,13 +139,19 @@ test('end-to-end Petstore flow persists across a storage restart', async () => {
   await restartedStore.init();
   assert.equal(restartedStore.seeded, false);
   assert.equal((await restartedStore.get('pets', petId)).name, 'End To End');
-  assert.equal((await restartedStore.get('users', 'e2e1')).password, 'changed-pass');
+  // Passwords are stored as scrypt hashes, never plaintext.
+  assert.match((await restartedStore.get('users', 'e2e1')).password, /^scrypt\$/);
   const restartedAuth = createAuth(restartedStore);
   assert.equal((await restartedAuth.getSession(token)).username, 'user1');
+  assert.equal((await restartedAuth.verify('e2e1', 'changed-pass')).username, 'e2e1');
 });
 
 test('malformed usernames do not crash login', async () => {
-  const response = await login('bad/name', 'password');
+  const response = await request('/api/v3/user/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'bad/name', password: 'password' }),
+  });
   assert.equal(response.status, 400);
   assert.equal((await response.json()).message, 'Invalid username/password supplied');
 });

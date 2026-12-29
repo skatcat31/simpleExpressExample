@@ -52,20 +52,29 @@ never overwritten on restart.
   OAuth2 login page.
 - Session tokens stored as files under `data/sessions/`, with a one-hour
   lifetime and revocation through `/api/v3/user/logout`.
+- scrypt-hashed passwords (never stored or returned in plaintext), owner-only
+  account modification, soft deletes, least-privilege token scopes, per-IP
+  rate limiting on credential endpoints, and baseline security headers.
 - Atomic file writes (write to a temp file, then rename), with no database.
-- Access logging in normal runs; suppressed when `NODE_ENV=test`.
+- Access logging in normal runs (passwords redacted); suppressed when
+  `NODE_ENV=test`.
 
 ## Authentication walkthrough
 
 Most pet operations use the `petstore_auth` bearer security scheme. Obtain a
-token from `/api/v3/user/login` with one of the demo accounts:
+token from `POST /api/v3/user/login` with one of the demo accounts:
 
 ```bash
-TOKEN=$(curl -s \
-  'http://localhost:3000/api/v3/user/login?username=user1&password=password' \
+TOKEN=$(curl -s -X POST http://localhost:3000/api/v3/user/login \
+  -H 'Content-Type: application/json' \
+  -d '{ "username": "user1", "password": "password" }' \
   | tr -d '"')
 echo "$TOKEN"
 ```
+
+> **Breaking change:** login credentials move from query parameters to the
+> request body (`GET /api/v3/user/login` now returns 405). Credentials in URLs
+> leak into logs and browser history.
 
 The login response is a bare JSON string token. It also includes:
 
@@ -77,6 +86,52 @@ where the spec requires `api_key` (for example `/store/inventory`). Both header
 styles are also accepted on `GET /pet/{petId}`, matching the spec's alternative
 security requirement. Sessions expire after one hour; logging out revokes the
 session file.
+
+### Token scopes (least privilege)
+
+Sessions carry the scopes `read:pets` and `write:pets`. Reads on pet endpoints
+require `read:pets`; writes require `write:pets`; a token missing a required
+scope gets `403`. Request a lower-privilege token by adding `scope` (a
+space-delimited list) to the login body; unknown scopes are rejected:
+
+```bash
+# Read-only token
+curl -s -X POST http://localhost:3000/api/v3/user/login \
+  -H 'Content-Type: application/json' \
+  -d '{ "username": "user1", "password": "password", "scope": "read:pets" }'
+```
+
+Omitting `scope` grants all known scopes. The Swagger UI OAuth flow honors the
+`scope` parameter the same way.
+
+## Account security
+
+- **Passwords** are hashed with scrypt (random 16-byte salt, self-describing
+  `scrypt$N$r$p$salt$hash` records) at registration, update, seed time, and on
+  startup migration of legacy plaintext records. Passwords are never returned
+  in JSON or XML responses, and new passwords must be at least 8 characters.
+- **User routes require authentication.** `POST /user` (registration) and
+  `POST /user/login` are public; every other `/user` operation requires a valid
+  session. `GET /user/{username}` is readable by any authenticated user;
+  update and delete are restricted to the account owner (there is no admin
+  role). Requests touching another user's account return `404 User not found`
+  — the same response as a nonexistent username, so the API never confirms
+  whether an account exists or who owns it.
+- **Deletes are soft.** `DELETE /user/{username}` marks the record deleted,
+  revokes all of its sessions immediately, and makes the account unreachable
+  everywhere (404 on read/update/delete, invalid-credentials on login). The
+  record itself is retained on disk.
+- **No mass assignment.** Create/update accept only documented user fields;
+  `id` is always server-assigned and unknown fields (including `deleted`
+  markers) are stripped.
+- **Brute-force throttling.** `POST /api/v3/user/login` and
+  `POST /api/v3/oauth/authorize` are rate limited per IP (default 50 attempts
+  per 15 minutes) and return `429` with `Retry-After` when exceeded.
+- **Security headers** on every response: `Content-Security-Policy`,
+  `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+  `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy` /
+  `Cross-Origin-Resource-Policy: same-origin`, and `Permissions-Policy`. The
+  `X-Powered-By` banner is disabled.
 
 ### Swagger UI authorization
 
@@ -90,8 +145,15 @@ session file.
 
 The OAuth page only accepts same-origin `redirect_uri` values. The spec served
 at `/openapi.json` is a copy of the checked-in `openapi.json` with the OAuth2
-`authorizationUrl` rewritten to `/api/v3/oauth/authorize`; the checked-in file
-itself stays verbatim for validation.
+`authorizationUrl` rewritten to `/api/v3/oauth/authorize`.
+
+> **Spec deviations from upstream Petstore:** the checked-in `openapi.json` is
+> no longer verbatim. It was edited to match the hardened behavior: login is
+> `POST` with a `LoginRequest` body (including the optional `scope` field),
+> user-account responses use a `User` schema without the password field,
+> request bodies use dedicated `UserInput` / `UserUpdate` schemas, user-account
+> operations declare `security`, and pet operations declare least-privilege
+> `read:pets` / `write:pets` scopes per operation.
 
 ## curl examples
 
@@ -151,6 +213,7 @@ curl -s -H "api_key: $TOKEN" \
   http://localhost:3000/api/v3/store/inventory
 
 # User create, read, update, delete, and logout
+# Registration is public; passwords must be at least 8 characters.
 curl -s -X POST http://localhost:3000/api/v3/user \
   -H 'Content-Type: application/json' \
   -d '{
@@ -158,26 +221,33 @@ curl -s -X POST http://localhost:3000/api/v3/user \
     "firstName": "New",
     "lastName": "User",
     "email": "new@example.com",
-    "password": "secret",
+    "password": "secret123",
     "phone": "555-0101",
     "userStatus": 1
   }'
 
-curl -s http://localhost:3000/api/v3/user/newuser
+# Reads require a session; the response never includes the password.
+curl -s -H "Authorization: Bearer $TOKEN" \
+  http://localhost:3000/api/v3/user/newuser
 
+# Update and delete are owner-only (404 for anyone else).
 curl -s -X PUT http://localhost:3000/api/v3/user/newuser \
+  -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{ "firstName": "Updated", "password": "newpass" }'
+  -d '{ "firstName": "Updated", "password": "newpass123" }'
 
-curl -s -X DELETE http://localhost:3000/api/v3/user/newuser
+curl -s -X DELETE -H "Authorization: Bearer $TOKEN" \
+  http://localhost:3000/api/v3/user/newuser
 
 curl -s -H "Authorization: Bearer $TOKEN" \
   http://localhost:3000/api/v3/user/logout
 ```
 
 Per the Petstore spec, `/store/inventory` requires the `api_key` header. Store
-order endpoints and user CRUD/login/logout endpoints are public; pet endpoints
-require bearer auth, except `GET /pet/{petId}`, which also accepts `api_key`.
+order endpoints are public; registration and login are public; every other
+user endpoint requires a valid session (owner-only for update and delete).
+Pet endpoints require bearer auth with the appropriate scope, except
+`GET /pet/{petId}`, which also accepts `api_key`.
 
 ## XML support
 
@@ -247,7 +317,7 @@ seeded on the next start. Back up `data/` to preserve state.
 ```text
 index.js                  # HTTP server entry; listens on PORT (default 3000)
 app.js                    # simpleexpress createApp(import.meta.dirname), exports app
-openapi.json              # upstream Petstore OpenAPI document (verbatim)
+openapi.json              # Petstore OpenAPI document, hardened (see deviations above)
 plan.md                   # implementation milestone plan
 .c8rc.json                # coverage reports and 90% minimum gates
 .github/workflows/ci.yml  # test matrix and coverage pipeline
@@ -258,26 +328,32 @@ routes/
   store/                  # /api/v3/store handlers and router
   user/                   # /api/v3/user handlers, login/logout, router
 middleware/
-  00-access-logger.js     # simple request logging example
+  00-access-logger.js     # simple request logging (passwords redacted)
+  01-security-headers.js  # CSP, nosniff, frame/referrer/policy hardening
+  05-auth-rate-limit.js   # per-IP sliding-window limit on credential endpoints
   10-body.js              # JSON, urlencoded, binary, and XML body parsing
-  20-openapi.js           # validator stack + api_key/petstore_auth handlers
+  20-openapi.js           # validator stack + api_key/petstore_auth handlers, scopes
   80-not-found.js         # negotiated 404 response
   90-errors.js            # negotiated JSON/XML error responses
 plugins/
   store.js                # file-backed collections, seeding, uploads
-  auth.js                 # session token issue, verification, revocation
-  respond.js              # JSON/XML negotiation and serialization
+  auth.js                 # session issue/verify/revoke, scope parsing, password migration
+  passwords.js            # scrypt hashing and constant-time verification
+  respond.js              # JSON/XML negotiation, serialization, user sanitization
 test/
   storage.test.js         # storage, seeding, upload, and session unit tests
   api-auth.test.js        # auth, validation, OAuth page, docs, errors
   pet.test.js             # pet operations, XML, uploads
   store.test.js           # inventory and orders
-  user.test.js            # user CRUD, XML, form bodies, login
+  user.test.js            # user CRUD, ownership, soft delete, XML, form bodies
   end-to-end.test.js      # full flow and restart persistence
   edge-cases.test.js      # malformed bodies, optional fields, token edge cases
   handlers.test.js        # invalid input and error propagation paths
-  middleware.test.js      # logger, 404, and error middleware behavior
-  respond.test.js         # JSON/XML serialization and coercion helpers
+  middleware.test.js      # logger, headers, rate limiter, 404, error middleware
+  respond.test.js         # JSON/XML serialization, sanitization, coercion helpers
+  passwords.test.js       # scrypt hashing, params, and fail-closed verification
+  security.test.js        # headers, scope enforcement, secret-free responses
+  rate-limit.test.js      # 429 throttling on credential endpoints
   server.test.js          # server bootstrap smoke coverage
   store-edge.test.js      # filesystem failure and auth store edges
 ```
@@ -310,11 +386,19 @@ lcov report as a build artifact.
 
 ## Environment variables
 
-| Variable   | Default  | Purpose                                                       |
-| ---------- | -------- | ------------------------------------------------------------- |
-| `PORT`     | `3000`   | HTTP port for `npm start`                                     |
-| `DATA_DIR` | `./data` | Runtime data directory; its parent must be writable           |
-| `NODE_ENV` | unset    | Set to `test` to suppress access logging in tests             |
+| Variable                      | Default  | Purpose                                              |
+| ----------------------------- | -------- | ---------------------------------------------------- |
+| `PORT`                        | `3000`   | HTTP port for `npm start`                            |
+| `DATA_DIR`                    | `./data` | Runtime data directory; its parent must be writable  |
+| `NODE_ENV`                    | unset    | Set to `test` to suppress access logging in tests    |
+| `AUTH_RATE_LIMIT_MAX`         | `50`     | Credential-endpoint attempts per IP per window       |
+| `AUTH_RATE_LIMIT_WINDOW_MS`   | `900000` | Rate-limit sliding window in milliseconds            |
+| `SCRYPT_N`                    | `16384`  | scrypt CPU/memory cost (power of two, floored at 4096) |
+| `SCRYPT_R`                    | `8`      | scrypt block size parameter                          |
+| `SCRYPT_P`                    | `1`      | scrypt parallelization parameter                     |
+
+`SCRYPT_N`/`SCRYPT_R`/`SCRYPT_P` only affect newly created hashes; existing
+records keep the parameters baked into their stored hash and verify with those.
 
 ## Breaking changes in 2.0.0
 
@@ -329,6 +413,31 @@ lcov report as a build artifact.
   state; `data/` is gitignored.
 - Request/response validation and security are enforced by the checked-in
   `openapi.json`.
+
+## Breaking changes — security hardening
+
+These changes break compatibility with 2.0.0 clients:
+
+- `GET /api/v3/user/login` is gone; login is `POST /api/v3/user/login` with
+  credentials in the JSON (or XML/form) body. An optional `scope` field
+  requests lower-privilege tokens.
+- All `/api/v3/user` operations except registration (`POST /user`) and login
+  now require a valid session. Anonymous profile reads return `401`.
+- User responses no longer include the `password` field (in JSON or XML).
+- Update and delete on `/user/{username}` only work for the account owner;
+  every other authenticated caller gets `404 User not found`.
+- `DELETE /user/{username}` is a soft delete: the account's sessions are
+  revoked and the account 404s everywhere, but the record is retained on disk.
+- New passwords must be at least 8 characters (`minLength` on `UserInput` /
+  `UserUpdate`).
+- Undocumented body fields on user create/update (including `id` and `deleted`)
+  are ignored instead of persisted.
+- Credential endpoints (`POST /user/login`, `POST /oauth/authorize`) return
+  `429 Too Many Requests` with `Retry-After` past 50 attempts per IP per
+  15 minutes.
+- Pet operations now enforce per-operation scopes: reads require `read:pets`,
+  writes require `write:pets` (previously every scoped operation demanded both
+  scopes at once).
 
 ## Release notes — 2.0.0
 

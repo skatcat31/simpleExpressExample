@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { access, mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { hashPassword } from './passwords.js';
 
 export const COLLECTION_NAMES = ['pets', 'orders', 'users', 'sessions'];
 
@@ -152,7 +153,9 @@ export class FileStore {
       await this.put('orders', String(order.id), order);
     }
     for (const user of SEED_USERS) {
-      await this.put('users', user.username, user);
+      const record = { ...user };
+      record.password = await hashPassword(record.password);
+      await this.put('users', record.username, record);
     }
   }
 
