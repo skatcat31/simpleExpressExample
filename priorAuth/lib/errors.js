@@ -28,6 +28,7 @@ const ISSUE_BY_STATUS = {
   404: 'notfound',
   405: 'processing',
   409: 'processing',
+  412: 'processing',
   413: 'invalid',
   415: 'invalid',
   429: 'processing',

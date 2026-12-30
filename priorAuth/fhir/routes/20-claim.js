@@ -19,9 +19,12 @@ import {
   EXTENSION_CERTIFICATION_TYPE,
   EXTENSION_INFO_CANCELLED,
   EXTENSION_INFO_CHANGED,
+  etagFor,
   getExtension,
   hasExtension,
+  ifMatchMatches,
   isSafeId,
+  meta,
   nowIso,
   resolveReference,
 } from '../../lib/fhir.js';
@@ -341,6 +344,9 @@ async function handleSubmit(req, res) {
   crossCheckCoverage(claim, entries);
 
   claim.id = randomUUID();
+  // The server owns meta: every stored resource is version-stamped at
+  // creation so reads can expose ETags and writes can honor If-Match.
+  claim.meta = meta(1);
   const record = {
     id: claim.id,
     resource: claim,
@@ -468,6 +474,16 @@ async function handleUpdate(req, res, auth, claim, entries) {
     throw new HttpError(
       409,
       'Denied or cancelled requests cannot be updated; submit a new request',
+    );
+  }
+  // Optimistic concurrency: when the client presents an If-Match taken from
+  // an earlier read, a version mismatch means the claim changed underneath
+  // it (another update or a payer review) — never merge blindly.
+  if (!ifMatchMatches(req.get('if-match'), existing.resource)) {
+    throw new HttpError(
+      412,
+      'If-Match does not match the current version of this claim; read it again and retry',
+      { issueCode: 'processing' },
     );
   }
 
@@ -668,6 +684,13 @@ async function handleRead(req, res) {
       (auth.role === 'payerReviewer' && record.state.payerOrgId === auth.payerOrgId));
   if (!entitled) {
     throw new HttpError(404, 'Claim not found');
+  }
+  // Conditional-read metadata: ETag from meta.versionId, Last-Modified from
+  // meta.lastUpdated (both feed If-Match on subsequent writes).
+  res.set('ETag', etagFor(record.resource));
+  const lastUpdated = Date.parse(record.resource.meta?.lastUpdated ?? '');
+  if (!Number.isNaN(lastUpdated)) {
+    res.set('Last-Modified', new Date(lastUpdated).toUTCString());
   }
   res.json(record.resource);
 }

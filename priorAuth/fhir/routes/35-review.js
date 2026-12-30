@@ -11,7 +11,7 @@
 import { Router } from 'express';
 import Ajv from 'ajv';
 import { HttpError } from '../../lib/errors.js';
-import { isSafeId } from '../../lib/fhir.js';
+import { ifMatchMatches, isSafeId } from '../../lib/fhir.js';
 import {
   REVIEW_APPROVED,
   REVIEW_DENIED,
@@ -73,6 +73,16 @@ router.post('/:id/$review', async (req, res, next) => {
     if (record.state.status !== 'active') {
       throw new HttpError(409, 'Cancelled claims cannot be reviewed');
     }
+    // Optimistic concurrency: If-Match (taken from GET /Claim/{id}) must
+    // match the claim's current version, so two reviewers racing on a claim
+    // cannot silently overwrite each other's decision.
+    if (!ifMatchMatches(req.get('if-match'), record.resource)) {
+      throw new HttpError(
+        412,
+        'If-Match does not match the current version of this claim; read it again and retry',
+        { issueCode: 'processing' },
+      );
+    }
 
     if (!reviewSchema(req.body)) {
       throw new HttpError(
@@ -122,6 +132,9 @@ router.post('/:id/$review', async (req, res, next) => {
       responseRecord.resource.disposition = note;
     }
     bumpVersion(responseRecord.resource);
+    // The Claim is the aggregate root: a review changes its adjudication
+    // state, so its version advances too (If-Match consumers see the bump).
+    bumpVersion(record.resource);
     record.state.updatedAt = new Date().toISOString();
     await store.put('claims', record.id, record);
     await store.put('claimResponses', responseRecord.id, responseRecord);

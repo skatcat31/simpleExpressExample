@@ -114,6 +114,34 @@ export function resolveReference(entries, ref) {
   )?.resource;
 }
 
+// Optimistic concurrency (FHIR conditional operations). Reads expose an ETag
+// built from meta.versionId; writes that modify an existing resource accept
+// an optional If-Match header carrying it. A mismatch is a 412.
+export function etagFor(resource) {
+  return `W/"${resource?.meta?.versionId ?? '1'}"`;
+}
+
+// True when the request carries no If-Match (optional semantics: without the
+// header the write proceeds last-write-wins) or when any of its candidates
+// matches the resource's current version. Candidates may be weak (W/"1"),
+// quoted ("1"), bare (1), or the exists-token "*".
+export function ifMatchMatches(header, resource) {
+  if (typeof header !== 'string' || header.trim() === '') {
+    return true;
+  }
+  const current = String(resource?.meta?.versionId ?? '1');
+  return header
+    .split(',')
+    .map((candidate) => candidate.trim())
+    .some((candidate) => {
+      if (candidate === '*') {
+        return true;
+      }
+      const quoted = /^W\/"([^"]+)"$/.exec(candidate) ?? /^"([^"]+)"$/.exec(candidate);
+      return quoted ? quoted[1] === current : candidate === current;
+    });
+}
+
 export default {
   EXTENSION_REVIEW_ACTION,
   EXTENSION_INFO_CHANGED,
@@ -133,4 +161,6 @@ export default {
   getExtension,
   reviewActionCode,
   resolveReference,
+  etagFor,
+  ifMatchMatches,
 };

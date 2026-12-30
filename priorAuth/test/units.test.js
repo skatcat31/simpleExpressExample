@@ -71,12 +71,40 @@ function mockRes() {
 test('fhir.js: id, time, meta, and reference helpers', () => {
   assert.match(fhir.fhirId(), /^[0-9a-f-]{36}$/);
   assert.ok(!Number.isNaN(Date.parse(fhir.nowIso())));
-  assert.deepEqual(fhir.meta(3), { versionId: '3', lastUpdated: fhir.nowIso() });
+  const stamped = fhir.meta(3);
+  assert.equal(stamped.versionId, '3');
+  assert.ok(!Number.isNaN(Date.parse(stamped.lastUpdated)));
   assert.equal(fhir.meta(3, '2020-01-01T00:00:00.000Z').lastUpdated, '2020-01-01T00:00:00.000Z');
   assert.deepEqual(fhir.reference('Patient', 'member-alice'), {
     reference: 'Patient/member-alice',
   });
   assert.deepEqual(fhir.reference('Organization', 'org-x'), { reference: 'Organization/org-x' });
+});
+
+test('fhir.js: etag and If-Match helpers', () => {
+  // ETag is built from meta.versionId; missing meta defaults to version 1.
+  assert.equal(fhir.etagFor({ meta: { versionId: '3' } }), 'W/"3"');
+  assert.equal(fhir.etagFor({}), 'W/"1"');
+  assert.equal(fhir.etagFor(undefined), 'W/"1"');
+
+  const v3 = { meta: { versionId: '3' } };
+  // Absent or blank headers: optional semantics, always allowed.
+  assert.equal(fhir.ifMatchMatches(undefined, v3), true);
+  assert.equal(fhir.ifMatchMatches('   ', v3), true);
+  // Every accepted spelling of version 3.
+  assert.equal(fhir.ifMatchMatches('W/"3"', v3), true);
+  assert.equal(fhir.ifMatchMatches('"3"', v3), true);
+  assert.equal(fhir.ifMatchMatches('3', v3), true);
+  assert.equal(fhir.ifMatchMatches('W/"1", W/"3"', v3), true);
+  assert.equal(fhir.ifMatchMatches('*', v3), true);
+  // Mismatches.
+  assert.equal(fhir.ifMatchMatches('W/"4"', v3), false);
+  assert.equal(fhir.ifMatchMatches('"2"', v3), false);
+  assert.equal(fhir.ifMatchMatches('4', v3), false);
+  assert.equal(fhir.ifMatchMatches('W/"1", W/"2"', v3), false);
+  // A resource without meta is compared against version 1.
+  assert.equal(fhir.ifMatchMatches('W/"1"', {}), true);
+  assert.equal(fhir.ifMatchMatches('W/"2"', {}), false);
 });
 
 test('fhir.js: extension builders and accessors', () => {

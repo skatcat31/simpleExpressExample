@@ -31,7 +31,9 @@ export function buildCapabilityStatement() {
         mode: 'server',
         documentation:
           'Base path /fhir/R4. Errors are returned as OperationOutcome. ' +
-          '401 = missing/invalid token, 403 = wrong scope/role, 404 = nonexistent or not yours.',
+          '401 = missing/invalid token, 403 = wrong scope/role, 404 = nonexistent or not yours, ' +
+          '412 = If-Match precondition failed. Reads expose ETag/Last-Modified; writes that ' +
+          'modify an existing resource accept an optional If-Match header (412 on mismatch).',
         resource: [
           {
             type: 'Claim',

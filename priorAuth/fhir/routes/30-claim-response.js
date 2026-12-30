@@ -6,7 +6,7 @@
 import { Router } from 'express';
 import { publicBaseUrl } from '../../lib/config.js';
 import { HttpError } from '../../lib/errors.js';
-import { isSafeId } from '../../lib/fhir.js';
+import { etagFor, isSafeId } from '../../lib/fhir.js';
 import { searchBundle } from '../../lib/pas.js';
 import identity from '../../plugins/identity.js';
 import store from '../../plugins/store.js';
@@ -89,6 +89,12 @@ async function handleRead(req, res) {
       (auth.role === 'payerReviewer' && record.state.payerOrgId === auth.payerOrgId));
   if (!entitled) {
     throw new HttpError(404, 'ClaimResponse not found');
+  }
+  // Conditional-read metadata (see 20-claim.js): ETag + Last-Modified.
+  res.set('ETag', etagFor(record.resource));
+  const lastUpdated = Date.parse(record.resource.meta?.lastUpdated ?? '');
+  if (!Number.isNaN(lastUpdated)) {
+    res.set('Last-Modified', new Date(lastUpdated).toUTCString());
   }
   res.json(record.resource);
 }
