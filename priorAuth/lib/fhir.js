@@ -1,0 +1,124 @@
+// FHIR R4 helpers: ids, references, PAS extension builders, and reference
+// resolution. Extension URLs follow the Da Vinci PAS IG naming; the values
+// used in this example are simplified and documented in the README.
+
+import { randomUUID } from 'node:crypto';
+
+const PAS_BASE = 'http://hl7.org/fhir/us/davinci-pas/StructureDefinition';
+
+export const EXTENSION_REVIEW_ACTION = `${PAS_BASE}/extension-reviewAction`;
+export const EXTENSION_INFO_CHANGED = `${PAS_BASE}/extension-infoChanged`;
+export const EXTENSION_INFO_CANCELLED = `${PAS_BASE}/extension-infoCancelled`;
+export const EXTENSION_CERTIFICATION_TYPE = `${PAS_BASE}/extension-certificationType`;
+
+// Resource types allowed inside a PAS request bundle (supporting information
+// plus the resources the Claim references). Anything else is rejected.
+export const ALLOWED_BUNDLE_RESOURCE_TYPES = new Set([
+  'Claim',
+  'ClaimResponse',
+  'Patient',
+  'Coverage',
+  'Practitioner',
+  'PractitionerRole',
+  'Organization',
+  'Location',
+  'MedicationRequest',
+  'DocumentReference',
+  'QuestionnaireResponse',
+  'Condition',
+  'Encounter',
+]);
+
+export function fhirId() {
+  return randomUUID(); // valid FHIR id character set
+}
+
+export function nowIso() {
+  return new Date().toISOString();
+}
+
+export function meta(versionId, lastUpdated = nowIso()) {
+  return { versionId: String(versionId), lastUpdated };
+}
+
+export function reference(type, id) {
+  return { reference: `${type}/${type === 'Patient' ? id : id}` };
+}
+
+export function reviewActionExtension(code) {
+  return {
+    url: EXTENSION_REVIEW_ACTION,
+    extension: [{ url: 'code', valueCode: code }],
+  };
+}
+
+export function infoChangedExtension() {
+  return { url: EXTENSION_INFO_CHANGED, valueCode: 'changed' };
+}
+
+export function infoCancelledExtension() {
+  return { url: EXTENSION_INFO_CANCELLED, valueBoolean: true };
+}
+
+export function certificationTypeExtension(code) {
+  return { url: EXTENSION_CERTIFICATION_TYPE, valueInteger: code };
+}
+
+export function hasExtension(element, url) {
+  return Array.isArray(element?.extension) && element.extension.some((ext) => ext?.url === url);
+}
+
+export function getExtension(element, url) {
+  return Array.isArray(element?.extension)
+    ? element.extension.find((ext) => ext?.url === url)
+    : undefined;
+}
+
+export function reviewActionCode(element) {
+  const ext = getExtension(element, EXTENSION_REVIEW_ACTION);
+  const codeExtension = Array.isArray(ext?.extension)
+    ? ext.extension.find((child) => child?.url === 'code')
+    : undefined;
+  return typeof codeExtension?.valueCode === 'string' ? codeExtension.valueCode : undefined;
+}
+
+// Resolve a FHIR reference against a bundle's entries. Supports urn:uuid
+// fullUrls (the PAS convention) and plain ResourceType/id references.
+export function resolveReference(entries, ref) {
+  if (!ref || typeof ref !== 'string') {
+    return undefined;
+  }
+  if (ref.startsWith('urn:uuid:')) {
+    const target = ref.toLowerCase();
+    return entries.find(
+      (entry) => typeof entry.fullUrl === 'string' && entry.fullUrl.toLowerCase() === target,
+    )?.resource;
+  }
+  const match = /^([A-Z][A-Za-z]+)\/([A-Za-z0-9._-]+)$/.exec(ref);
+  if (!match) {
+    return undefined;
+  }
+  return entries.find(
+    (entry) => entry.resource?.resourceType === match[1] && entry.resource?.id === match[2],
+  )?.resource;
+}
+
+export default {
+  EXTENSION_REVIEW_ACTION,
+  EXTENSION_INFO_CHANGED,
+  EXTENSION_INFO_CANCELLED,
+  EXTENSION_CERTIFICATION_TYPE,
+  ALLOWED_BUNDLE_RESOURCE_TYPES,
+  fhirId,
+  nowIso,
+  meta,
+  reference,
+  reviewActionExtension,
+  infoChangedExtension,
+  infoCancelledExtension,
+  certificationTypeExtension,
+  hasExtension,
+  getExtension,
+  reviewActionCode,
+  resolveReference,
+};

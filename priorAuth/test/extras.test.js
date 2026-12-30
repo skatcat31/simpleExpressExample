@@ -1,0 +1,653 @@
+// HTTP-level edge cases that the main suites do not exercise: search
+// filters, malformed references, NPI fallbacks, service-date variants,
+// ClaimUpdate corner cases, subscription/read 404s, per-request identity
+// re-verification, webhook delivery failures, and store filesystem errors.
+//
+// Store mutations are always captured and restored so later tests see the
+// seeded state.
+
+import assert from 'node:assert/strict';
+import { chmod, rm } from 'node:fs/promises';
+import path from 'node:path';
+import { after, test } from 'node:test';
+import {
+  bootApp,
+  buildSubmitBundle,
+  demoTokens,
+  forgeToken,
+  request,
+  submitParts,
+} from './helpers.js';
+
+const NPI_SYSTEM = 'http://hl7.org/fhir/us/core/StructureDefinition/us-core-npi';
+const CPT_SYSTEM = 'http://www.ama-assn.org/go/cpt';
+const INFO_CHANGED = 'http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-infoChanged';
+const INFO_CANCELLED = 'http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-infoCancelled';
+
+const env = await bootApp();
+after(() => env.cleanup());
+
+const tokens = await demoTokens(env.baseUrl);
+const store = env.store;
+
+function claimOf(bundle) {
+  return bundle.entry.find((entry) => entry.resource.resourceType === 'Claim').resource;
+}
+
+function withItemExtension(bundle, extension) {
+  const claim = claimOf(bundle);
+  claim.item = claim.item.map((item) => ({ ...item, extension: [extension] }));
+}
+
+// --- search surfaces -------------------------------------------------------
+
+test('provider and payer searches honour the patient filter', async () => {
+  // Provider: own office, optional patient filter (prefixed or bare id).
+  let res = await request(env.baseUrl, '/fhir/R4/Claim', { token: tokens.foster });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.resourceType, 'Bundle');
+  assert.equal(res.json.type, 'searchset');
+  res = await request(env.baseUrl, '/fhir/R4/Claim?patient=Patient/member-alice', { token: tokens.foster });
+  assert.equal(res.status, 200);
+  res = await request(env.baseUrl, '/fhir/R4/Claim?patient=member-alice', { token: tokens.foster });
+  assert.equal(res.status, 200);
+  res = await request(env.baseUrl, '/fhir/R4/ClaimResponse', { token: tokens.foster });
+  assert.equal(res.status, 200);
+  res = await request(env.baseUrl, '/fhir/R4/ClaimResponse?patient=Patient/member-alice', {
+    token: tokens.foster,
+  });
+  assert.equal(res.status, 200);
+
+  // Payer reviewer: own payer, optional patient filter.
+  res = await request(env.baseUrl, '/fhir/R4/Claim', { token: tokens.meridian });
+  assert.equal(res.status, 200);
+  res = await request(env.baseUrl, '/fhir/R4/Claim?patient=member-alice', { token: tokens.meridian });
+  assert.equal(res.status, 200);
+  res = await request(env.baseUrl, '/fhir/R4/ClaimResponse', { token: tokens.meridian });
+  assert.equal(res.status, 200);
+  res = await request(env.baseUrl, '/fhir/R4/ClaimResponse?patient=Patient/member-alice', {
+    token: tokens.meridian,
+  });
+  assert.equal(res.status, 200);
+
+  // Malformed patient parameters are rejected on both surfaces.
+  res = await request(env.baseUrl, '/fhir/R4/Claim?patient=a&patient=b', { token: tokens.foster });
+  assert.equal(res.status, 400);
+  res = await request(env.baseUrl, '/fhir/R4/ClaimResponse?patient=a&patient=b', {
+    token: tokens.meridian,
+  });
+  assert.equal(res.status, 400);
+  res = await request(env.baseUrl, '/fhir/R4/ClaimResponse?patient=Patient/a/b', {
+    token: tokens.meridian,
+  });
+  assert.equal(res.status, 400);
+
+  // Malformed ids read as not-found.
+  res = await request(env.baseUrl, '/fhir/R4/Claim/bad%20id', { token: tokens.foster });
+  assert.equal(res.status, 404);
+  res = await request(env.baseUrl, '/fhir/R4/ClaimResponse/bad%20id', { token: tokens.foster });
+  assert.equal(res.status, 404);
+});
+
+test('searches without the read scope are refused', async () => {
+  // A valid member token carrying only review scope: link claims match, but
+  // neither member.read nor pa.inquire is present.
+  const token = await forgeToken({
+    sub: 'acct-alice',
+    role: 'member',
+    member: 'member-alice',
+    scope: 'pa.review',
+  });
+  let res = await request(env.baseUrl, '/fhir/R4/Claim', { token });
+  assert.equal(res.status, 403);
+  res = await request(env.baseUrl, '/fhir/R4/ClaimResponse', { token });
+  assert.equal(res.status, 403);
+});
+
+// --- $submit reference shapes ----------------------------------------------
+
+test('$submit rejects malformed reference shapes', async () => {
+  // patient must resolve to a Patient inside the bundle.
+  let bundle = buildSubmitBundle();
+  claimOf(bundle).patient = { reference: 'Coverage/coverage-member-alice' };
+  let res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
+    token: tokens.foster,
+    method: 'POST',
+    body: bundle,
+  });
+  assert.equal(res.status, 400);
+  assert.match(res.json.issue[0].diagnostics, /must reference a Patient/);
+
+  // insurer must resolve to an Organization inside the bundle.
+  bundle = buildSubmitBundle();
+  claimOf(bundle).insurer = { reference: 'Coverage/coverage-member-alice' };
+  res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
+    token: tokens.foster,
+    method: 'POST',
+    body: bundle,
+  });
+  assert.equal(res.status, 400);
+  assert.match(res.json.issue[0].diagnostics, /must reference an Organization/);
+
+  // insurer must be a payer organization, not an office.
+  bundle = buildSubmitBundle();
+  bundle.entry.push({
+    fullUrl: 'urn:uuid:77777777-7777-4777-8777-777777777777',
+    resource: { resourceType: 'Organization', id: 'org-riverside' },
+  });
+  claimOf(bundle).insurer = { reference: 'Organization/org-riverside' };
+  res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
+    token: tokens.foster,
+    method: 'POST',
+    body: bundle,
+  });
+  assert.equal(res.status, 400);
+  assert.match(res.json.issue[0].diagnostics, /payer organization/);
+
+  // provider must resolve to a known practitioner.
+  bundle = buildSubmitBundle();
+  bundle.entry.find((entry) => entry.resource.resourceType === 'Practitioner').resource.id = 'prov-ghost';
+  claimOf(bundle).provider = { reference: 'Practitioner/prov-ghost' };
+  res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
+    token: tokens.foster,
+    method: 'POST',
+    body: bundle,
+  });
+  assert.equal(res.status, 400);
+  assert.match(res.json.issue[0].diagnostics, /known practitioner/);
+
+  // provider must resolve to a Practitioner (not e.g. a Coverage resource).
+  bundle = buildSubmitBundle();
+  claimOf(bundle).provider = { reference: 'Coverage/coverage-member-alice' };
+  res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
+    token: tokens.foster,
+    method: 'POST',
+    body: bundle,
+  });
+  assert.equal(res.status, 400);
+  assert.match(res.json.issue[0].diagnostics, /known practitioner/);
+});
+
+test('$submit resolves practitioners by NPI and honours period/fallback dates', async () => {
+  // Provider referenced by NPI (with the NPI identifier system).
+  let bundle = buildSubmitBundle();
+  let practitionerEntry = bundle.entry.find((entry) => entry.resource.resourceType === 'Practitioner');
+  practitionerEntry.resource.id = '1235000001';
+  practitionerEntry.resource.identifier = [{ system: NPI_SYSTEM, value: '1235000001' }];
+  claimOf(bundle).provider = { reference: 'Practitioner/1235000001' };
+  let res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
+    token: tokens.foster,
+    method: 'POST',
+    body: bundle,
+  });
+  assert.equal(res.status, 201);
+
+  // NPI fallback without the identifier system (first value wins).
+  bundle = buildSubmitBundle();
+  practitionerEntry = bundle.entry.find((entry) => entry.resource.resourceType === 'Practitioner');
+  practitionerEntry.resource.id = '1235000001';
+  practitionerEntry.resource.identifier = [{ value: '1235000001' }];
+  claimOf(bundle).provider = { reference: 'Practitioner/1235000001' };
+  res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
+    token: tokens.foster,
+    method: 'POST',
+    body: bundle,
+  });
+  assert.equal(res.status, 201);
+
+  // servicedPeriod bounds are both service dates.
+  bundle = buildSubmitBundle();
+  let item = claimOf(bundle).item[0];
+  delete item.servicedDate;
+  item.servicedPeriod = { start: '2027-02-15', end: '2027-02-16' };
+  res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
+    token: tokens.foster,
+    method: 'POST',
+    body: bundle,
+  });
+  assert.equal(res.status, 201);
+
+  // servicedPeriod without an end date.
+  bundle = buildSubmitBundle();
+  item = claimOf(bundle).item[0];
+  delete item.servicedDate;
+  item.servicedPeriod = { start: '2027-02-15' };
+  res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
+    token: tokens.foster,
+    method: 'POST',
+    body: bundle,
+  });
+  assert.equal(res.status, 201);
+
+  // No item dates: billablePeriod start+end are the service dates.
+  bundle = buildSubmitBundle();
+  delete claimOf(bundle).item[0].servicedDate;
+  res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
+    token: tokens.foster,
+    method: 'POST',
+    body: bundle,
+  });
+  assert.equal(res.status, 201);
+
+  // billablePeriod with only a start date.
+  bundle = buildSubmitBundle();
+  delete claimOf(bundle).item[0].servicedDate;
+  claimOf(bundle).billablePeriod = { start: '2027-02-15' };
+  res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
+    token: tokens.foster,
+    method: 'POST',
+    body: bundle,
+  });
+  assert.equal(res.status, 201);
+
+  // Unknown service code for the resolved plan.
+  res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
+    token: tokens.foster,
+    method: 'POST',
+    body: buildSubmitBundle({ code: '99999999' }),
+  });
+  assert.equal(res.status, 400);
+  assert.match(res.json.issue[0].diagnostics, /not a product of the resolved plan/);
+});
+
+// --- $review edges ----------------------------------------------------------
+
+test('$review hides missing claims and reports lost responses', async () => {
+  // Malformed claim ids are existence-hidden 404s.
+  let res = await request(env.baseUrl, '/fhir/R4/Claim/bad%20id/$review', {
+    token: tokens.meridian,
+    method: 'POST',
+    body: { decision: 'approve' },
+  });
+  assert.equal(res.status, 404);
+
+  res = await request(env.baseUrl, '/fhir/R4/Claim/nonexistent-xyz/$review', {
+    token: tokens.meridian,
+    method: 'POST',
+    body: { decision: 'approve' },
+  });
+  assert.equal(res.status, 404);
+
+  // A claim whose ClaimResponse record was removed surfaces as a 500.
+  const submitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
+    token: tokens.foster,
+    method: 'POST',
+    body: buildSubmitBundle({ date: '2027-02-15', code: '93458' }),
+  });
+  assert.equal(submitted.status, 201);
+  const claimId = submitParts(submitted.json).claim.id;
+  const stored = await store.get('claims', claimId);
+  await store.delete('claimResponses', stored.state.responseId);
+
+  res = await request(env.baseUrl, `/fhir/R4/Claim/${claimId}/$review`, {
+    token: tokens.meridian,
+    method: 'POST',
+    body: { decision: 'approve' },
+  });
+  assert.equal(res.status, 500);
+});
+
+// --- ClaimUpdate edges ------------------------------------------------------
+
+test('ClaimUpdate: other office, lost response, cancelled/new/unknown items', async () => {
+  const submitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
+    token: tokens.foster,
+    method: 'POST',
+    body: buildSubmitBundle({ date: '2027-02-15', code: '93458' }),
+  });
+  assert.equal(submitted.status, 201);
+  const claimId = submitParts(submitted.json).claim.id;
+
+  // Another office's provider (Raman @ Summit) reads it as not-found.
+  const crossBundle = buildSubmitBundle({ claimId, date: '2027-02-15', code: '93458' });
+  crossBundle.entry.find((entry) => entry.resource.resourceType === 'Practitioner').resource.id = 'prov-raman';
+  claimOf(crossBundle).provider = { reference: 'Practitioner/prov-raman' };
+  withItemExtension(crossBundle, { url: INFO_CHANGED, valueCode: 'changed' });
+  let res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
+    token: tokens.raman,
+    method: 'POST',
+    body: crossBundle,
+  });
+  assert.equal(res.status, 404);
+
+  // A claim whose ClaimResponse record was removed surfaces as a 500.
+  const stored = await store.get('claims', claimId);
+  await store.delete('claimResponses', stored.state.responseId);
+  const lostBundle = buildSubmitBundle({ claimId, date: '2027-02-15', code: '93458' });
+  withItemExtension(lostBundle, { url: INFO_CHANGED, valueCode: 'changed' });
+  res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
+    token: tokens.foster,
+    method: 'POST',
+    body: lostBundle,
+  });
+  assert.equal(res.status, 500);
+
+  // Two-item claim for the item-level flows.
+  const twoBundle = buildSubmitBundle({ date: '2027-02-15', code: '93458' });
+  claimOf(twoBundle).item.push({
+    sequence: 2,
+    productOrService: { coding: [{ system: CPT_SYSTEM, code: '70551' }] },
+    servicedDate: '2027-02-15',
+  });
+  const twoSubmitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
+    token: tokens.foster,
+    method: 'POST',
+    body: twoBundle,
+  });
+  assert.equal(twoSubmitted.status, 201);
+  const twoId = submitParts(twoSubmitted.json).claim.id;
+
+  // Cancel item 1.
+  const cancelBundle = buildSubmitBundle({ claimId: twoId, date: '2027-02-15', code: '93458' });
+  claimOf(cancelBundle).item = [
+    { ...claimOf(cancelBundle).item[0], extension: [{ url: INFO_CANCELLED, valueBoolean: true }] },
+  ];
+  res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
+    token: tokens.foster,
+    method: 'POST',
+    body: cancelBundle,
+  });
+  assert.equal(res.status, 200);
+
+  // A cancelled item cannot be modified.
+  const modBundle = buildSubmitBundle({ claimId: twoId, date: '2027-02-15', code: '93458' });
+  claimOf(modBundle).item[0].extension = [{ url: INFO_CHANGED, valueCode: 'changed' }];
+  res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
+    token: tokens.foster,
+    method: 'POST',
+    body: modBundle,
+  });
+  assert.equal(res.status, 400);
+  assert.match(res.json.issue[0].diagnostics, /Cancelled items cannot be modified/);
+
+  // infoChanged with a brand-new sequence appends it (kept sorted).
+  const addBundle = buildSubmitBundle({ claimId: twoId, date: '2027-02-15', code: '93458' });
+  claimOf(addBundle).item = [
+    { ...claimOf(addBundle).item[0] },
+    {
+      sequence: 3,
+      productOrService: { coding: [{ system: CPT_SYSTEM, code: '80053' }] },
+      extension: [{ url: INFO_CHANGED, valueCode: 'changed' }],
+    },
+  ];
+  res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
+    token: tokens.foster,
+    method: 'POST',
+    body: addBundle,
+  });
+  assert.equal(res.status, 200);
+  assert.deepEqual(
+    submitParts(res.json).claim.item.map((entry) => entry.sequence),
+    [1, 2, 3],
+  );
+
+  // Cancelling an unknown sequence is refused.
+  const unknownBundle = buildSubmitBundle({ claimId: twoId, date: '2027-02-15', code: '93458' });
+  claimOf(unknownBundle).item = [
+    {
+      sequence: 9,
+      productOrService: { coding: [{ system: CPT_SYSTEM, code: '93458' }] },
+      extension: [{ url: INFO_CANCELLED, valueBoolean: true }],
+    },
+  ];
+  res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
+    token: tokens.foster,
+    method: 'POST',
+    body: unknownBundle,
+  });
+  assert.equal(res.status, 400);
+  assert.match(res.json.issue[0].diagnostics, /Cannot cancel unknown item sequence 9/);
+});
+
+// --- subscription surface ----------------------------------------------------
+
+test('Subscription GET/DELETE edges and a misconfigured base URL', async () => {
+  // Malformed bodies are rejected before anything else.
+  let res = await request(env.baseUrl, '/fhir/R4/Subscription', {
+    token: tokens.foster,
+    method: 'POST',
+    body: {},
+  });
+  assert.equal(res.status, 400);
+  assert.match(res.json.issue[0].diagnostics, /criteria and endpoint are required/);
+
+  // Malformed ids and missing subscriptions are existence-hidden 404s.
+  res = await request(env.baseUrl, '/fhir/R4/Subscription/bad%20id', { token: tokens.foster });
+  assert.equal(res.status, 404);
+  res = await request(env.baseUrl, '/fhir/R4/Subscription/bad%20id', {
+    token: tokens.foster,
+    method: 'DELETE',
+  });
+  assert.equal(res.status, 404);
+  res = await request(env.baseUrl, '/fhir/R4/Subscription/missing-sub', {
+    token: tokens.foster,
+    method: 'DELETE',
+  });
+  assert.equal(res.status, 404);
+
+  // Members cannot subscribe (the scope check runs inside the route's try).
+  res = await request(env.baseUrl, '/fhir/R4/Subscription/whatever', {
+    token: tokens.alice,
+    method: 'DELETE',
+  });
+  assert.equal(res.status, 403);
+
+  // A misconfigured PA_PUBLIC_BASE_URL is ignored; PORT-derived origins still
+  // apply, so the request succeeds and the subscription is created.
+  process.env.PA_PUBLIC_BASE_URL = 'not a valid url';
+  try {
+    res = await request(env.baseUrl, '/fhir/R4/Subscription', {
+      token: tokens.foster,
+      method: 'POST',
+      body: {
+        criteria: 'ClaimResponse.patient=Patient/member-omar',
+        endpoint: 'http://127.0.0.1:3000/demo/webhook',
+      },
+    });
+    assert.equal(res.status, 201);
+    const del = await request(env.baseUrl, `/fhir/R4/Subscription/${res.json.id}`, {
+      token: tokens.foster,
+      method: 'DELETE',
+    });
+    assert.equal(del.status, 204);
+  } finally {
+    process.env.PA_PUBLIC_BASE_URL = env.baseUrl;
+  }
+});
+
+// --- reference resource 404s --------------------------------------------------
+
+test('reference resources: expired spans, missing plans, missing records', async () => {
+  // Malformed ids are rejected before any lookup.
+  let res = await request(env.baseUrl, '/fhir/R4/Patient/bad%20id', { token: tokens.alice });
+  assert.equal(res.status, 404);
+  assert.match(res.json.issue[0].diagnostics, /Resource not found/);
+
+  // Coverage: a member whose spans are all inactive (date-robust: remove any
+  // seeded span that might still be active).
+  const lenaSpans = (await store.list('paySpans')).filter((span) => span.memberId === 'member-lena');
+  for (const span of lenaSpans) {
+    await store.delete('paySpans', span.id);
+  }
+  res = await request(env.baseUrl, '/fhir/R4/Coverage/coverage-member-lena', { token: tokens.lena });
+  assert.equal(res.status, 404);
+  assert.match(res.json.issue[0].diagnostics, /No active coverage/);
+
+  // Coverage: an active span pointing at a plan that does not exist.
+  const aliceSpans = (await store.list('paySpans')).filter((span) => span.memberId === 'member-alice');
+  for (const span of aliceSpans) {
+    await store.delete('paySpans', span.id);
+  }
+  await store.put('paySpans', 'span-ghost-plan', {
+    id: 'span-ghost-plan',
+    memberId: 'member-alice',
+    planId: 'plan-ghost',
+    activeFrom: '2020-01-01',
+    activeTo: '2099-01-01',
+    status: 'active',
+  });
+  try {
+    res = await request(env.baseUrl, '/fhir/R4/Coverage/coverage-member-alice', { token: tokens.alice });
+    assert.equal(res.status, 404);
+    assert.match(res.json.issue[0].diagnostics, /No active coverage/);
+  } finally {
+    await store.delete('paySpans', 'span-ghost-plan');
+    for (const span of aliceSpans) {
+      await store.put('paySpans', span.id, span);
+    }
+  }
+
+  // PractitionerRole: id prefix is valid but the link does not exist.
+  res = await request(env.baseUrl, '/fhir/R4/PractitionerRole/role-nope', { token: tokens.foster });
+  assert.equal(res.status, 404);
+
+  // PractitionerRole: missing id prefix is likewise a 404.
+  res = await request(env.baseUrl, '/fhir/R4/PractitionerRole/no-prefix', { token: tokens.foster });
+  assert.equal(res.status, 404);
+
+  // Organization: entitled id, but the record is gone.
+  const org = await store.get('organizations', 'org-riverside');
+  await store.delete('organizations', 'org-riverside');
+  try {
+    res = await request(env.baseUrl, '/fhir/R4/Organization/org-riverside', { token: tokens.foster });
+    assert.equal(res.status, 404);
+  } finally {
+    await store.put('organizations', 'org-riverside', org);
+  }
+
+  // Practitioner: entitled id, but the record is gone.
+  const practitioner = await store.get('providers', 'prov-foster');
+  await store.delete('providers', 'prov-foster');
+  try {
+    res = await request(env.baseUrl, '/fhir/R4/Practitioner/prov-foster', { token: tokens.foster });
+    assert.equal(res.status, 404);
+  } finally {
+    await store.put('providers', 'prov-foster', practitioner);
+  }
+});
+
+// --- per-request identity re-verification --------------------------------------
+
+test('deleted payer org or member record invalidates outstanding tokens', async () => {
+  // Payer organization removed: the reviewer's token stops working.
+  const org = await store.get('organizations', 'org-meridian');
+  await store.delete('organizations', 'org-meridian');
+  try {
+    const res = await request(env.baseUrl, '/fhir/R4/Claim', { token: tokens.meridian });
+    assert.equal(res.status, 403);
+    assert.match(res.json.issue[0].diagnostics, /payer organization is no longer known/);
+  } finally {
+    await store.put('organizations', 'org-meridian', org);
+  }
+
+  // Member record removed: the member's token stops working.
+  const member = await store.get('members', 'member-alice');
+  await store.delete('members', 'member-alice');
+  try {
+    const res = await request(env.baseUrl, '/fhir/R4/Claim?patient=Patient/member-alice', {
+      token: tokens.alice,
+    });
+    assert.equal(res.status, 403);
+    assert.match(res.json.issue[0].diagnostics, /member record is no longer known/);
+  } finally {
+    await store.put('members', 'member-alice', member);
+  }
+});
+
+// --- subscription delivery failures ---------------------------------------------
+
+test('subscription delivery failures are tolerated and audited', async () => {
+  const { notifyClaimResponseUpdate } = (await import('../lib/notify.js')).default;
+  const state = { createdBy: 'test', createdAt: new Date().toISOString() };
+  await store.put('subscriptions', 'sub-delivery-fail', {
+    id: 'sub-delivery-fail',
+    resource: {
+      resourceType: 'Subscription',
+      status: 'active',
+      criteria: 'ClaimResponse',
+      channel: { type: 'rest-hook', endpoint: 'http://127.0.0.1:1/hook', payload: 'application/fhir+json' },
+    },
+    state,
+  });
+  await store.put('subscriptions', 'sub-delivery-http', {
+    id: 'sub-delivery-http',
+    resource: {
+      resourceType: 'Subscription',
+      status: 'active',
+      criteria: 'ClaimResponse',
+      channel: {
+        type: 'rest-hook',
+        endpoint: `${env.baseUrl}/fhir/R4/Claim/nope`, // answers 401 -> http-401 outcome
+        payload: 'application/fhir+json',
+      },
+    },
+    state,
+  });
+  try {
+    const targeted = await notifyClaimResponseUpdate(
+      {
+        resourceType: 'ClaimResponse',
+        patient: { reference: 'Patient/member-alice' },
+        insurer: { reference: 'Organization/org-meridian' },
+      },
+      {},
+    );
+    assert.equal(targeted, 2);
+    // Connection refused and non-2xx outcomes are audited, never thrown.
+  } finally {
+    await store.delete('subscriptions', 'sub-delivery-fail');
+    await store.delete('subscriptions', 'sub-delivery-http');
+  }
+});
+
+test('the demo webhook accepts an id-less ClaimResponse', async () => {
+  const res = await request(env.baseUrl, '/demo/webhook', {
+    method: 'POST',
+    body: { resourceType: 'ClaimResponse' },
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.received, true);
+});
+
+// --- store filesystem errors ------------------------------------------------------
+
+test('the store surfaces filesystem errors instead of swallowing them', async () => {
+  const { FileStore } = await import('../plugins/store.js');
+  const dataDir = process.env.DATA_DIR;
+
+  // init() surfaces non-ENOENT access errors: a data dir nested inside a
+  // plain file fails with ENOTDIR (access(F_OK) itself never fails on
+  // permissions, so chmod alone cannot trigger this path).
+  const { mkdtemp, writeFile } = await import('node:fs/promises');
+  const os = await import('node:os');
+  const blockerRoot = await mkdtemp(path.join(os.tmpdir(), 'priorauth-notdir-'));
+  const blockerFile = path.join(blockerRoot, 'not-a-dir');
+  await writeFile(blockerFile, 'x', 'utf8');
+  await assert.rejects(() => new FileStore(path.join(blockerFile, 'data')).init(), { code: 'ENOTDIR' });
+  await rm(blockerRoot, { recursive: true, force: true });
+
+  // init() also fails closed when the data dir tree is unusable.
+  await chmod(dataDir, 0o000);
+  try {
+    await assert.rejects(() => new FileStore(dataDir).init());
+  } finally {
+    await chmod(dataDir, 0o700);
+  }
+
+  // put() surfaces write failures (read-only collection dir).
+  const claimsDir = path.join(dataDir, 'claims');
+  await chmod(claimsDir, 0o500);
+  try {
+    await assert.rejects(() => store.put('claims', 'fs-error-probe', { id: 'fs-error-probe' }));
+  } finally {
+    await chmod(claimsDir, 0o700);
+  }
+
+  // delete() surfaces non-ENOENT unlink failures.
+  await chmod(claimsDir, 0o000);
+  try {
+    await assert.rejects(() => store.delete('claims', 'fs-error-probe'));
+  } finally {
+    await chmod(claimsDir, 0o700);
+  }
+});

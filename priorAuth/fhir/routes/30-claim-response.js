@@ -1,0 +1,98 @@
+// ClaimResponse resource: patient search + read. Members see only their own
+// adjudications (HIPAA §164.524 right of access); providers see their
+// office's; payer reviewers see their payer's. Everything else is 404
+// (existence-hidden).
+
+import { Router } from 'express';
+import { HttpError } from '../../lib/errors.js';
+import { searchBundle } from '../../lib/pas.js';
+import identity from '../../plugins/identity.js';
+import store from '../../plugins/store.js';
+
+const ID_RE = /^[A-Za-z0-9-.]{1,64}$/;
+
+const router = Router();
+
+function baseUrl(req) {
+  return `${req.protocol}://${req.get('host')}`;
+}
+
+function parsePatientParam(value) {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== 'string') {
+    throw new HttpError(400, 'patient search parameter must be a string');
+  }
+  const id = value.startsWith('Patient/') ? value.slice('Patient/'.length) : value;
+  if (id.includes('/')) {
+    throw new HttpError(400, 'patient search parameter must reference a Patient');
+  }
+  return id;
+}
+
+async function handleSearch(req, res) {
+  const auth = req.auth;
+  const isMember = identity.hasScope(auth, 'member.read');
+  const isProviderSide = identity.hasScope(auth, 'pa.inquire');
+  if (!isMember && !isProviderSide) {
+    throw new HttpError(403, 'ClaimResponse search requires the member.read or pa.inquire scope', {
+      issueCode: 'forbidden',
+    });
+  }
+
+  const patientId = parsePatientParam(req.query.patient);
+  const all = await store.list('claimResponses');
+  let visible;
+  if (auth.role === 'member') {
+    if (patientId === undefined) {
+      throw new HttpError(400, 'Members must search with ?patient=Patient/{id}', {
+        issueCode: 'required',
+      });
+    }
+    if (patientId !== auth.memberId) {
+      throw new HttpError(404, 'Patient not found');
+    }
+    visible = all.filter((record) => record.state.memberId === auth.memberId);
+  } else if (auth.role === 'provider') {
+    visible = all.filter((record) => record.state.officeId === auth.officeId);
+    if (patientId) {
+      visible = visible.filter(
+        (record) => record.resource.patient?.reference?.split('/')[1] === patientId,
+      );
+    }
+  } else if (auth.role === 'payerReviewer') {
+    visible = all.filter((record) => record.state.payerOrgId === auth.payerOrgId);
+    if (patientId) {
+      visible = visible.filter(
+        (record) => record.resource.patient?.reference?.split('/')[1] === patientId,
+      );
+    }
+  } else {
+    visible = [];
+  }
+  res.json(searchBundle(visible.map((record) => record.resource), baseUrl(req)));
+}
+
+async function handleRead(req, res) {
+  const auth = req.auth;
+  const id = req.params.id;
+  if (!ID_RE.test(id)) {
+    throw new HttpError(404, 'ClaimResponse not found');
+  }
+  const record = await store.get('claimResponses', id);
+  const entitled =
+    record &&
+    ((auth.role === 'member' && record.state.memberId === auth.memberId) ||
+      (auth.role === 'provider' && record.state.officeId === auth.officeId) ||
+      (auth.role === 'payerReviewer' && record.state.payerOrgId === auth.payerOrgId));
+  if (!entitled) {
+    throw new HttpError(404, 'ClaimResponse not found');
+  }
+  res.json(record.resource);
+}
+
+router.get('/', handleSearch);
+router.get('/:id', handleRead);
+
+export default { path: '/ClaimResponse', router };

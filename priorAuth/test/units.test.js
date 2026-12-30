@@ -1,0 +1,773 @@
+// Pure unit tests for library plugins and middleware — no HTTP server.
+// Environment is set BEFORE the dynamic imports because plugins/store.js
+// seeds (and encrypts) at import time.
+
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import os from 'node:os';
+import path from 'node:path';
+import { after, test } from 'node:test';
+
+const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'priorauth-units-'));
+process.env.DATA_DIR = path.join(tmpRoot, 'data');
+process.env.PA_ENC_KEY = randomBytes(32).toString('base64');
+process.env.NODE_ENV = 'test';
+process.env.SCRYPT_N = '4096';
+
+const fhir = await import('../lib/fhir.js');
+const pas = await import('../lib/pas.js');
+const errorsLib = await import('../lib/errors.js');
+const config = await import('../lib/config.js');
+const { validateSubmitBundle } = await import('../lib/validate-bundle.js');
+const cryptoLib = await import('../plugins/crypto.js');
+const identity = (await import('../plugins/identity.js')).default;
+const passwords = await import('../plugins/passwords.js');
+const { AuditLog } = await import('../plugins/audit.js');
+const { matchesCriteria } = (await import('../lib/notify.js')).default;
+const accessLogger = (await import('../middleware/00-access-logger.js')).default;
+const rateLimit = (await import('../middleware/30-rate-limit.js')).default;
+const notFound = (await import('../middleware/80-not-found.js')).default;
+const mainErrors = (await import('../middleware/90-errors.js')).default;
+const fhirErrors = (await import('../fhir/middleware/90-errors.js')).default;
+const { buildSubmitBundle } = await import('./helpers.js');
+
+after(async () => {
+  await rm(tmpRoot, { recursive: true, force: true });
+});
+
+function mockRes() {
+  return {
+    headersSent: false,
+    writableEnded: false,
+    statusCode: null,
+    contentType: null,
+    body: null,
+    headers: {},
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    type(value) {
+      this.contentType = value;
+      return this;
+    },
+    send(value) {
+      this.body = value;
+      return this;
+    },
+    json(value) {
+      this.body = value;
+      return this;
+    },
+    setHeader(name, value) {
+      this.headers[name] = value;
+    },
+  };
+}
+
+// --- lib/fhir.js ----------------------------------------------------------
+
+test('fhir.js: id, time, meta, and reference helpers', () => {
+  assert.match(fhir.fhirId(), /^[0-9a-f-]{36}$/);
+  assert.ok(!Number.isNaN(Date.parse(fhir.nowIso())));
+  assert.deepEqual(fhir.meta(3), { versionId: '3', lastUpdated: fhir.nowIso() });
+  assert.equal(fhir.meta(3, '2020-01-01T00:00:00.000Z').lastUpdated, '2020-01-01T00:00:00.000Z');
+  assert.deepEqual(fhir.reference('Patient', 'member-alice'), {
+    reference: 'Patient/member-alice',
+  });
+  assert.deepEqual(fhir.reference('Organization', 'org-x'), { reference: 'Organization/org-x' });
+});
+
+test('fhir.js: extension builders and accessors', () => {
+  const review = fhir.reviewActionExtension('approved');
+  assert.equal(review.url, fhir.EXTENSION_REVIEW_ACTION);
+  assert.deepEqual(review.extension, [{ url: 'code', valueCode: 'approved' }]);
+  assert.deepEqual(fhir.infoChangedExtension(), {
+    url: fhir.EXTENSION_INFO_CHANGED,
+    valueCode: 'changed',
+  });
+  assert.deepEqual(fhir.infoCancelledExtension(), {
+    url: fhir.EXTENSION_INFO_CANCELLED,
+    valueBoolean: true,
+  });
+  assert.deepEqual(fhir.certificationTypeExtension(3), {
+    url: fhir.EXTENSION_CERTIFICATION_TYPE,
+    valueInteger: 3,
+  });
+
+  assert.equal(fhir.hasExtension({ extension: [review] }, fhir.EXTENSION_REVIEW_ACTION), true);
+  assert.equal(fhir.hasExtension({}, fhir.EXTENSION_REVIEW_ACTION), false);
+  assert.equal(fhir.hasExtension({ extension: 'nope' }, fhir.EXTENSION_REVIEW_ACTION), false);
+  assert.equal(fhir.getExtension({ extension: [review] }, fhir.EXTENSION_REVIEW_ACTION), review);
+  assert.equal(fhir.getExtension({}, fhir.EXTENSION_REVIEW_ACTION), undefined);
+
+  assert.equal(fhir.reviewActionCode({ extension: [review] }), 'approved');
+  assert.equal(
+    fhir.reviewActionCode({ extension: [{ url: fhir.EXTENSION_REVIEW_ACTION }] }),
+    undefined,
+  );
+  assert.equal(
+    fhir.reviewActionCode({
+      extension: [{ url: fhir.EXTENSION_REVIEW_ACTION, extension: [{ url: 'other' }] }],
+    }),
+    undefined,
+  );
+  assert.equal(fhir.reviewActionCode({}), undefined);
+});
+
+test('fhir.js: resolveReference handles urn:uuid, Type/id, and junk', () => {
+  const entries = [
+    { fullUrl: 'urn:uuid:11111111-1111-4111-8111-111111111111', resource: { resourceType: 'Patient', id: 'p1' } },
+    { fullUrl: 'urn:uuid:ABCDEF00-0000-4000-8000-000000000000', resource: { resourceType: 'Claim', id: 'c1' } },
+    { fullUrl: 'http://no-urn', resource: { resourceType: 'Claim', id: 'c2' } },
+  ];
+  assert.deepEqual(
+    fhir.resolveReference(entries, 'urn:uuid:11111111-1111-4111-8111-111111111111'),
+    entries[0].resource,
+  );
+  // fullUrl comparison is case-insensitive (URN hex may be upper case).
+  assert.deepEqual(
+    fhir.resolveReference(entries, 'urn:uuid:abcdef00-0000-4000-8000-000000000000'),
+    entries[1].resource,
+  );
+  assert.equal(fhir.resolveReference(entries, 'urn:uuid:22222222-2222-4222-8222-222222222222'), undefined);
+  assert.deepEqual(fhir.resolveReference(entries, 'Claim/c1'), entries[1].resource);
+  assert.equal(fhir.resolveReference(entries, 'Claim/nope'), undefined);
+  assert.equal(fhir.resolveReference(entries, undefined), undefined);
+  assert.equal(fhir.resolveReference(entries, 42), undefined);
+  assert.equal(fhir.resolveReference(entries, 'not a reference'), undefined);
+});
+
+// --- lib/pas.js -----------------------------------------------------------
+
+test('pas.js: applyItemDecision, bumpVersion, bundles, suppressedOutcome', () => {
+  const response = { item: [{ sequence: 1 }, { sequence: 2 }] };
+  assert.equal(pas.applyItemDecision(response, 1, 'approved'), true);
+  assert.equal(response.item[0].adjudication[0].extension[0].extension[0].valueCode, 'approved');
+  assert.equal(pas.applyItemDecision(response, 99, 'approved'), false);
+  assert.equal(pas.applyItemDecision({}, 1, 'approved'), false);
+
+  const withoutMeta = {};
+  pas.bumpVersion(withoutMeta);
+  assert.equal(withoutMeta.meta.versionId, '2');
+  const withMeta = { meta: { versionId: '5' } };
+  pas.bumpVersion(withMeta);
+  assert.equal(withMeta.meta.versionId, '6');
+
+  const claimRecord = {
+    id: 'claim-1',
+    resource: { type: {}, patient: { reference: 'Patient/p1' }, item: [{ sequence: 1 }] },
+    state: { payerOrgId: 'org-x' },
+  };
+  const built = pas.buildPendedClaimResponse(claimRecord);
+  assert.equal(built.insurer.reference, 'Organization/org-x');
+  assert.equal(built.item[0].detail, undefined); // no productOrService -> no detail
+  const withInsurer = pas.buildPendedClaimResponse({
+    ...claimRecord,
+    resource: { ...claimRecord.resource, insurer: { reference: 'Organization/org-y' } },
+  });
+  assert.deepEqual(withInsurer.insurer, { reference: 'Organization/org-y' });
+  // A claim without items still produces a valid (empty-item) response.
+  const bare = pas.buildPendedClaimResponse({
+    id: 'c-x',
+    resource: { type: {} },
+    state: { payerOrgId: 'org-z' },
+  });
+  assert.deepEqual(bare.item, []);
+
+  const searched = pas.searchBundle([{ resourceType: 'Claim', id: 'c1' }], 'http://base');
+  assert.equal(searched.type, 'searchset');
+  assert.equal(searched.entry[0].fullUrl, 'http://base/fhir/R4/Claim/c1');
+  const collected = pas.collectionBundle({ resourceType: 'Claim' }, null);
+  assert.equal(collected.entry.length, 1);
+  assert.match(pas.suppressedOutcome(1).issue[0].diagnostics, /1 referenced claim\(s\) was/);
+  assert.match(pas.suppressedOutcome(3).issue[0].diagnostics, /3 referenced claim\(s\) were/);
+});
+
+// --- lib/errors.js ---------------------------------------------------------
+
+test('errors.js: HttpError fallbacks, issueTypeFor, operationOutcome details', () => {
+  const empty = new errorsLib.HttpError(400, '');
+  assert.equal(empty.message, 'HTTP 400');
+  assert.equal(errorsLib.issueTypeFor(400, 'custom'), 'custom');
+  assert.equal(errorsLib.issueTypeFor(404), 'notfound');
+  assert.equal(errorsLib.issueTypeFor(999), 'exception');
+
+  const outcome = errorsLib.operationOutcome([
+    {},
+    { severity: 'warning', code: 'suppressed', diagnostics: 'd', details: 'dt', expression: [] },
+    { expression: ['Claim.use'] },
+  ]);
+  assert.equal(outcome.issue[0].severity, 'error');
+  assert.equal(outcome.issue[0].code, 'processing');
+  assert.equal(outcome.issue[0].diagnostics, undefined);
+  assert.equal(outcome.issue[1].details, 'dt');
+  assert.equal(outcome.issue[1].expression, undefined); // empty array -> omitted
+  assert.deepEqual(outcome.issue[2].expression, ['Claim.use']);
+});
+
+// --- lib/config.js ---------------------------------------------------------
+
+test('config.js: issuer/jwksUrl fall back to PORT when env is unset', () => {
+  const saved = {
+    IDP_ISSUER: process.env.IDP_ISSUER,
+    IDP_JWKS_URL: process.env.IDP_JWKS_URL,
+    PORT: process.env.PORT,
+  };
+  try {
+    delete process.env.IDP_ISSUER;
+    delete process.env.IDP_JWKS_URL;
+    process.env.PORT = '4321';
+    assert.equal(config.issuer(), 'http://localhost:4321/idp');
+    assert.equal(config.jwksUrl(), 'http://localhost:4321/idp/.well-known/jwks.json');
+    delete process.env.PORT;
+    assert.equal(config.issuer(), 'http://localhost:3000/idp');
+    assert.equal(config.audience(), 'prior-auth-api');
+    assert.equal(config.isFhirPath('/fhir/R4/Claim'), true);
+    assert.equal(config.isFhirPath('/idp/token'), false);
+    assert.equal(config.isFhirPath(undefined), false);
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
+  }
+});
+
+// --- lib/validate-bundle.js ------------------------------------------------
+
+test('validate-bundle.js: structural rejections', () => {
+  const cases = [
+    [() => null, /JSON object/],
+    [() => 'text', /JSON object/],
+    [() => ({ resourceType: 'Claim' }), /must be a Bundle/],
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry = [null];
+        return bundle;
+      },
+      /must be an object/,
+    ],
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry[0].resource = null;
+        return bundle;
+      },
+      /must be a FHIR resource/,
+    ],
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        const claimEntry = bundle.entry.find((entry) => entry.resource.resourceType === 'Claim');
+        claimEntry.resource.id = 'bad id!';
+        return bundle;
+      },
+      /valid FHIR id/,
+    ],
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        delete bundle.entry.find((entry) => entry.resource.resourceType === 'Claim').resource.created;
+        return bundle;
+      },
+      /Claim\.created is required/,
+    ],
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry.find((entry) => entry.resource.resourceType === 'Claim').resource.created = 'nope';
+        return bundle;
+      },
+      /valid FHIR dateTime/,
+    ],
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry.find((entry) => entry.resource.resourceType === 'Claim').resource.type = {};
+        return bundle;
+      },
+      /CodeableConcept/,
+    ],
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry.find((entry) => entry.resource.resourceType === 'Claim').resource.type.coding = [{}];
+        return bundle;
+      },
+      /coding code is required/,
+    ],
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry.find((entry) => entry.resource.resourceType === 'Claim').resource.patient = {};
+        return bundle;
+      },
+      /Reference with a reference string/,
+    ],
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry.find((entry) => entry.resource.resourceType === 'Claim').resource.insurance = [];
+        return bundle;
+      },
+      /at least one coverage/,
+    ],
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry.find((entry) => entry.resource.resourceType === 'Claim').resource.insurance[0].sequence = 0;
+        return bundle;
+      },
+      /insurance\[\]\.sequence/,
+    ],
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry.find((entry) => entry.resource.resourceType === 'Claim').resource.item[0].sequence = 0;
+        return bundle;
+      },
+      /item\[\]\.sequence/,
+    ],
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry.find((entry) => entry.resource.resourceType === 'Claim').resource.item[0].servicedDate = 'nope';
+        return bundle;
+      },
+      /servicedDate must be a valid FHIR date/,
+    ],
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        const item = bundle.entry.find((entry) => entry.resource.resourceType === 'Claim').resource.item[0];
+        delete item.servicedDate;
+        item.servicedPeriod = { end: '2027-02-16' };
+        return bundle;
+      },
+      /Period with a start date/,
+    ],
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry.find((entry) => entry.resource.resourceType === 'Claim').resource.supportingInfo = [
+          { sequence: 0 },
+        ];
+        return bundle;
+      },
+      /supportingInfo\[\]\.sequence/,
+    ],
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry.find((entry) => entry.resource.resourceType === 'Claim').resource.supportingInfo = [
+          { sequence: 1 },
+          { sequence: 1 },
+        ];
+        return bundle;
+      },
+      /Duplicate Claim\.supportingInfo sequence/,
+    ],
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry = bundle.entry.filter((entry) => entry.resource.resourceType !== 'Claim');
+        return bundle;
+      },
+      /exactly one Claim/,
+    ],
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry.find((entry) => entry.resource.resourceType === 'Claim').resource.patient = {
+          reference: 'urn:uuid:99999999-9999-4999-8999-999999999999',
+        };
+        return bundle;
+      },
+      /could not be resolved/,
+    ],
+  ];
+  for (const [build, expected] of cases) {
+    assert.throws(() => validateSubmitBundle(build()), expected, expected.toString());
+  }
+});
+
+test('validate-bundle.js: references resolve by fullUrl as well as Type/id', () => {
+  const bundle = buildSubmitBundle();
+  const claimEntry = bundle.entry.find((entry) => entry.resource.resourceType === 'Claim');
+  claimEntry.resource.patient = { reference: 'urn:uuid:11111111-1111-4111-8111-111111111111' };
+  const result = validateSubmitBundle(bundle);
+  assert.equal(result.claim.resourceType, 'Claim');
+});
+
+// --- plugins/crypto.js -----------------------------------------------------
+
+test('crypto.js: decryptString reports a missing key', () => {
+  const saved = process.env.PA_ENC_KEY;
+  delete process.env.PA_ENC_KEY;
+  try {
+    assert.throws(
+      () => cryptoLib.decryptString('v1.YWJj.ZGVm.gz'),
+      /Cannot decrypt record/,
+    );
+  } finally {
+    process.env.PA_ENC_KEY = saved;
+  }
+});
+
+// --- plugins/identity.js ---------------------------------------------------
+
+test('identity.js: isActiveOn date windows and statuses', () => {
+  assert.equal(identity.isActiveOn(null, '2027-01-01'), false);
+  assert.equal(identity.isActiveOn({ status: 'terminated' }, '2027-01-01'), false);
+  assert.equal(identity.isActiveOn({ status: 'active', activeFrom: '2027-06-01' }, '2027-01-01'), false);
+  assert.equal(identity.isActiveOn({ status: 'active', activeTo: '2026-12-31' }, '2027-01-01'), false);
+  assert.equal(identity.isActiveOn({ status: 'active', activeFrom: '2026-01-01', activeTo: '2026-12-31' }, '2026-12-31'), true);
+  assert.equal(identity.isActiveOn({ status: 'active' }, '2027-01-01'), true);
+  assert.equal(identity.todayISO(), new Date().toISOString().slice(0, 10));
+});
+
+test('identity.js: pay-span resolution overlaps, ties, and gaps', async () => {
+  const store = (await import('../plugins/store.js')).default;
+  const put = (id, planId, activeFrom, extra = {}) =>
+    store.put('paySpans', id, {
+      id,
+      memberId: 'member-scratch',
+      planId,
+      activeFrom,
+      activeTo: '2030-12-31',
+      status: 'active',
+      ...extra,
+    });
+  // Latest start wins (comparator: a.activeFrom < b.activeFrom).
+  await put('span-scratch-1a', 'plan-s1', '2027-01-01');
+  await put('span-scratch-1b', 'plan-s1', '2027-06-01');
+  const latest = await identity.resolvePaySpan('member-scratch', 'plan-s1', '2027-07-01');
+  assert.equal(latest.id, 'span-scratch-1b');
+  // Equal starts (comparator returns 0) — either span is acceptable.
+  await put('span-scratch-2a', 'plan-s2', '2027-06-01');
+  await put('span-scratch-2b', 'plan-s2', '2027-06-01');
+  const tie = await identity.resolvePaySpan('member-scratch', 'plan-s2', '2027-07-01');
+  assert.ok(['span-scratch-2a', 'span-scratch-2b'].includes(tie.id));
+  // Key order puts the later-starting span first (comparator: > branch).
+  await put('span-scratch-x', 'plan-s3', '2027-09-01');
+  await put('span-scratch-y', 'plan-s3', '2027-06-01');
+  const reversed = await identity.resolvePaySpan('member-scratch', 'plan-s3', '2027-10-01');
+  assert.equal(reversed.id, 'span-scratch-x');
+  // No coverage -> null (both resolvers).
+  assert.equal(await identity.resolvePaySpan('member-scratch', 'plan-none', '2027-01-01'), null);
+  assert.equal(
+    await identity.resolvePaySpanForProduct('member-scratch', 'plan-none', '2027-01-01', 'prod-x'),
+    null,
+  );
+  // Product-restricted spans only cover their own product.
+  await put('span-scratch-p1', 'plan-p', '2027-01-01', { productId: 'prod-cath' });
+  assert.ok(await identity.resolvePaySpanForProduct('member-scratch', 'plan-p', '2027-02-01', 'prod-cath'));
+  assert.equal(await identity.resolvePaySpanForProduct('member-scratch', 'plan-p', '2027-02-01', 'prod-other'), null);
+  // Plan-level resolution ignores product-restricted spans entirely.
+  assert.equal(await identity.resolvePaySpan('member-scratch', 'plan-p', '2027-02-01'), null);
+});
+
+test('identity.js: member and product lookups', async () => {
+  const acct = await identity.getAccount('acct-foster');
+  assert.equal(acct.username, 'dr.foster');
+  assert.equal(acct.role, 'provider');
+  assert.equal(await identity.getAccount('no-such-account'), undefined);
+  assert.equal(await identity.findMemberByMemberIdValue(''), undefined);
+  assert.equal(await identity.findMemberByMemberIdValue(12345), undefined);
+  const alice = await identity.findMemberByMemberIdValue('MB-MER-0001');
+  assert.equal(alice.id, 'member-alice');
+  assert.equal(identity.memberHasPayerSlice(alice, 'org-meridian'), true);
+  assert.equal(identity.memberHasPayerSlice(alice, 'org-nowhere'), false);
+  assert.equal(identity.memberHasPayerSlice(null, 'org-meridian'), false);
+  assert.equal(await identity.findProductByServiceCode('plan-meridian-ppo', ''), undefined);
+  assert.equal(await identity.findProductByServiceCode('plan-meridian-ppo', 'no-such-code'), undefined);
+  const product = await identity.findProductByServiceCode('plan-meridian-ppo', '93458');
+  assert.ok(product);
+  assert.equal(identity.hasScope({ scopes: ['pa.inquire'] }, 'pa.inquire'), true);
+  assert.equal(identity.hasScope(null, 'pa.inquire'), false);
+});
+
+// --- plugins/passwords.js --------------------------------------------------
+
+test('passwords.js: malformed stored hashes are rejected defensively', async () => {
+  // Odd-length hex does not round-trip -> rejected before scrypt.
+  assert.equal(
+    await passwords.verifyPassword(`scrypt$1024$8$1$abc$${'aa'.repeat(32)}`, 'pw'),
+    false,
+  );
+  // N must be a power of two greater than 1; scrypt throws and we return false.
+  assert.equal(
+    await passwords.verifyPassword(`scrypt$3$8$1$${'aabb'.repeat(8)}$${'aa'.repeat(32)}`, 'pw'),
+    false,
+  );
+  // Wrong parameter shapes.
+  assert.equal(await passwords.verifyPassword('plaintext', 'pw'), false);
+  assert.equal(await passwords.verifyPassword(`scrypt$1024$8$1$${'aabb'}$${'aa'.repeat(32)}`, ''), false);
+});
+
+// --- middleware/00-access-logger.js ----------------------------------------
+
+test('access logger: logs method+URL outside test env, redacting passwords', () => {
+  const savedEnv = process.env.NODE_ENV;
+  const logs = [];
+  const originalLog = console.log;
+  process.env.NODE_ENV = 'production';
+  console.log = (...args) => logs.push(args.join(' '));
+  try {
+    let called = false;
+    accessLogger.middleware(
+      { method: 'GET', originalUrl: '/idp/token?password=secret&x=1' },
+      {},
+      () => {
+        called = true;
+      },
+    );
+    assert.ok(called);
+    assert.equal(logs.length, 1);
+    assert.match(logs[0], /\[GET\] \/idp\/token\?password=\[redacted\]&x=1/);
+  } finally {
+    process.env.NODE_ENV = savedEnv;
+    console.log = originalLog;
+  }
+});
+
+// --- middleware/30-rate-limit.js -------------------------------------------
+
+test('rate limit: prunes expired hits and falls back for missing ip / bad env', () => {
+  const realNow = Date.now;
+  try {
+    // Missing req.ip -> 'unknown' bucket, request passes.
+    let nextCalls = 0;
+    rateLimit.middleware({ originalUrl: '/x', path: '/x' }, mockRes(), () => {
+      nextCalls += 1;
+    });
+    assert.equal(nextCalls, 1);
+
+    // Expired window: hits older than 60s are pruned away (bucket deleted).
+    const fixed = 1_000_000_000_000;
+    Date.now = () => fixed;
+    rateLimit.middleware({ ip: 'rate-prune', originalUrl: '/x', path: '/x' }, mockRes(), () => {});
+    Date.now = () => fixed + 61_000;
+    nextCalls = 0;
+    rateLimit.middleware({ ip: 'rate-prune', originalUrl: '/x', path: '/x' }, mockRes(), () => {
+      nextCalls += 1;
+    });
+    assert.equal(nextCalls, 1); // pruned, not limited
+
+    // Garbage env values fall back to the defaults (request passes).
+    const savedToken = process.env.PA_RATE_TOKEN_PER_MIN;
+    process.env.PA_RATE_TOKEN_PER_MIN = 'not-a-number';
+    nextCalls = 0;
+    rateLimit.middleware(
+      { ip: 'rate-env', originalUrl: '/idp/token', path: '/idp/token' },
+      mockRes(),
+      () => {
+        nextCalls += 1;
+      },
+    );
+    assert.equal(nextCalls, 1);
+    if (savedToken === undefined) {
+      delete process.env.PA_RATE_TOKEN_PER_MIN;
+    } else {
+      process.env.PA_RATE_TOKEN_PER_MIN = savedToken;
+    }
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test('rate limit: pruneIdleBuckets clears stale hits', () => {
+  const fixed = 2_000_000_000_000;
+  const realNow = Date.now;
+  try {
+    Date.now = () => fixed;
+    rateLimit.middleware({ ip: 'rate-prune-idle', originalUrl: '/x', path: '/x' }, mockRes(), () => {});
+    rateLimit.middleware({ ip: 'rate-prune-idle', originalUrl: '/x', path: '/x' }, mockRes(), () => {});
+    // Everything recorded at `fixed` is older than the window at fixed+61s.
+    rateLimit.pruneIdleBuckets(fixed + 61_000);
+    Date.now = () => fixed + 62_000;
+    let nextCalls = 0;
+    rateLimit.middleware({ ip: 'rate-prune-idle', originalUrl: '/x', path: '/x' }, mockRes(), () => {
+      nextCalls += 1;
+    });
+    assert.equal(nextCalls, 1); // buckets were pruned, request passes
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+// --- middleware/80-not-found.js --------------------------------------------
+
+test('not-found: passes through when the response already started', () => {
+  let calls = 0;
+  const headersSent = mockRes();
+  headersSent.headersSent = true;
+  notFound.middleware({ path: '/x' }, headersSent, () => {
+    calls += 1;
+  });
+  const ended = mockRes();
+  ended.writableEnded = true;
+  notFound.middleware({ path: '/x' }, ended, () => {
+    calls += 1;
+  });
+  assert.equal(calls, 2);
+  assert.equal(headersSent.statusCode, null);
+});
+
+// --- error handlers ---------------------------------------------------------
+
+test('main error handler: Request failed, passthrough, production logging, expressions', () => {
+  // No diagnostics and no message -> generic client text.
+  const bare = mockRes();
+  mainErrors.middleware({ status: 400 }, { path: '/x' }, bare, () => {});
+  assert.deepEqual(bare.body, { message: 'Request failed' });
+
+  // headersSent / writableEnded -> forward to the next handler.
+  let forwarded = null;
+  const late = mockRes();
+  late.headersSent = true;
+  const error = new Error('late');
+  mainErrors.middleware(error, { path: '/x' }, late, (caught) => {
+    forwarded = caught;
+  });
+  assert.equal(forwarded, error);
+  const ended = mockRes();
+  ended.writableEnded = true;
+  mainErrors.middleware(error, { path: '/x' }, ended, (caught) => {
+    forwarded = caught;
+  });
+  assert.equal(forwarded, error);
+
+  // 5xx outside test env logs the detail server-side only.
+  const savedEnv = process.env.NODE_ENV;
+  const logged = [];
+  const originalError = console.error;
+  process.env.NODE_ENV = 'production';
+  console.error = (...args) => logged.push(args);
+  try {
+    const res = mockRes();
+    mainErrors.middleware({ status: 500, message: 'secret internals' }, { path: '/x' }, res, () => {});
+    assert.equal(res.statusCode, 500);
+    assert.deepEqual(res.body, { message: 'Internal Server Error' });
+    assert.ok(logged.some((args) => args[0] === '[error]' && args[1] === 'secret internals'));
+  } finally {
+    process.env.NODE_ENV = savedEnv;
+    console.error = originalError;
+  }
+
+  // FHIR path through the main handler: OperationOutcome with expression.
+  const fhirRes = mockRes();
+  mainErrors.middleware(
+    { status: 400, diagnostics: 'Bad field', expression: ['Claim.use'] },
+    { path: '/fhir/R4/Claim' },
+    fhirRes,
+    () => {},
+  );
+  assert.equal(fhirRes.statusCode, 400);
+  assert.equal(fhirRes.body.resourceType, 'OperationOutcome');
+  assert.deepEqual(fhirRes.body.issue[0].expression, ['Claim.use']);
+});
+
+test('fhir error handler: status fallback, message fallback, production logging', () => {
+  // No usable status -> 500 genericized.
+  const noStatus = mockRes();
+  fhirErrors.middleware(new Error('weird'), { path: '/fhir/R4/Claim' }, noStatus, () => {});
+  assert.equal(noStatus.statusCode, 500);
+  assert.equal(noStatus.body.issue[0].diagnostics, 'Internal Server Error');
+
+  // Message fallback and final fallback.
+  const withMessage = mockRes();
+  fhirErrors.middleware({ status: 400, message: 'plain message' }, { path: '/fhir/R4/Claim' }, withMessage, () => {});
+  assert.equal(withMessage.body.issue[0].diagnostics, 'plain message');
+
+  const emptyDiagnostics = mockRes();
+  fhirErrors.middleware(
+    { status: 400, diagnostics: '', message: 'm' },
+    { path: '/fhir/R4/Claim' },
+    emptyDiagnostics,
+    () => {},
+  );
+  assert.equal(emptyDiagnostics.body.issue[0].diagnostics, 'm');
+
+  const bare = mockRes();
+  fhirErrors.middleware({ status: 400 }, { path: '/fhir/R4/Claim' }, bare, () => {});
+  assert.equal(bare.body.issue[0].diagnostics, 'Request failed');
+
+  // 5xx outside test env logs server-side detail.
+  const savedEnv = process.env.NODE_ENV;
+  const logged = [];
+  const originalError = console.error;
+  process.env.NODE_ENV = 'production';
+  console.error = (...args) => logged.push(args);
+  try {
+    const res = mockRes();
+    fhirErrors.middleware({ status: 500, message: 'internal' }, { path: '/fhir/R4/Claim' }, res, () => {});
+    assert.ok(logged.some((args) => args[0] === '[fhir error]' && args[1] === 'internal'));
+  } finally {
+    process.env.NODE_ENV = savedEnv;
+    console.error = originalError;
+  }
+});
+
+// --- plugins/audit.js (AuditLog class) --------------------------------------
+
+test('audit: entry defaults, cross-instance load, verify, and read errors', async () => {
+  const file = path.join(tmpRoot, 'audit-unit.jsonl');
+  const log = new AuditLog(file);
+
+  // record({}) fills every default.
+  const entry = await log.record({});
+  assert.deepEqual(entry.actor, { sub: 'anonymous' });
+  assert.equal(entry.action, 'unknown');
+  assert.equal(entry.resourceType, null);
+  assert.equal(entry.resourceId, null);
+  assert.equal(entry.outcome, 'success');
+  await log.record({ action: 'second', actor: { sub: 'u', role: 'r' } });
+
+  // A fresh instance loads the existing chain and continues it.
+  const fresh = new AuditLog(file);
+  await fresh.load();
+  assert.equal(fresh.count, 2);
+  const third = await fresh.record({ action: 'third' });
+  assert.equal(third.seq, 3);
+  const verification = await fresh.verify();
+  assert.equal(verification.valid, true);
+  assert.equal(verification.count, 3);
+
+  // verify() on a missing file is valid-and-empty.
+  const missing = new AuditLog(path.join(tmpRoot, 'no-such', 'audit.jsonl'));
+  assert.deepEqual(await missing.verify(), { valid: true, count: 0, brokenAt: null });
+
+  // Non-ENOENT read errors (a directory) propagate from both load and verify.
+  const directory = new AuditLog(tmpRoot);
+  await assert.rejects(() => directory.load());
+  await assert.rejects(() => directory.verify());
+});
+
+// --- lib/notify.js (matchesCriteria) ----------------------------------------
+
+test('notify: criteria mini-language matching', () => {
+  const response = {
+    resourceType: 'ClaimResponse',
+    patient: { reference: 'Patient/member-alice' },
+    insurer: { reference: 'Organization/org-meridian' },
+  };
+  assert.equal(matchesCriteria('', response), true); // blank criteria matches all
+  assert.equal(matchesCriteria(undefined, response), true);
+  assert.equal(matchesCriteria('ClaimResponse', response), true);
+  assert.equal(matchesCriteria('  ClaimResponse  ', response), true);
+  assert.equal(matchesCriteria('ClaimResponse=x', response), true); // no field
+  assert.equal(matchesCriteria('Claim', response), false); // other resource type
+  assert.equal(matchesCriteria('Claim Response', response), false); // unparsable
+  assert.equal(matchesCriteria('Patient.patient=Patient/member-alice', response), false);
+  assert.equal(matchesCriteria('ClaimResponse.patient=Patient/member-alice', response), true);
+  assert.equal(matchesCriteria('ClaimResponse.patient=Patient/member-omar', response), false);
+  assert.equal(matchesCriteria('ClaimResponse.insurer=Organization/org-meridian', response), true);
+  assert.equal(matchesCriteria('ClaimResponse.foo=bar', response), false);
+});

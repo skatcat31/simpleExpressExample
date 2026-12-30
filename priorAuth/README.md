@@ -1,0 +1,363 @@
+# Prior Authorization API (FHIR R4)
+
+A working **FHIR R4 (4.0.1) prior-authorization API** modeled on the HL7 Da Vinci
+Prior Authorization Support (PAS) IG v2.2.1, built on
+[`simpleexpress`](https://www.npmjs.com/package/simpleexpress) 2.x and Express 5.
+It implements the standard PAS transaction flow (`Claim` with
+`use=preauthorization` + `ClaimResponse` via `$submit`/`$inquiry`), a member
+self-access surface, rest-hook subscriptions, and a built-in mock identity
+provider — with strict JWT verification, per-request identity re-verification,
+HIPAA-aligned safeguards, and OWASP practices throughout. Everything is
+persisted as **encrypted files** (no database, no Docker).
+
+- FHIR base URL: <http://localhost:3000/fhir/R4>
+- CapabilityStatement: <http://localhost:3000/fhir/R4/metadata>
+- Mock IdP token endpoint: `POST /idp/token`
+- JWKS: <http://localhost:3000/idp/.well-known/jwks.json>
+
+## Requirements
+
+- Node.js 20 or newer
+- npm
+- `openssl` (to generate the encryption key)
+
+## Quick start
+
+All commands below run from this example's directory (`priorAuth/`):
+
+```bash
+npm install
+export PA_ENC_KEY=$(openssl rand -base64 32)   # REQUIRED — the app fails closed without it
+npm start
+```
+
+The server listens on port `3000` by default. Set `PORT` to change it and
+`DATA_DIR` to store runtime data somewhere other than `./data` (gitignored):
+
+```bash
+PORT=8080 DATA_DIR=/var/lib/priorauth npm start
+```
+
+`PA_ENC_KEY` must decode to exactly 32 bytes (AES-256-GCM key). The app refuses
+to start without it and never writes unencrypted records. All record files are
+stored as `v1.<iv>.<tag>.<ciphertext>` (base64), which allows future key
+rotation without ambiguity.
+
+On first start, when the data directory is new, the app creates the collection
+folders and seeds organizations, plans, participation agreements, practitioners,
+members with coverage pay-spans, provider↔office links, and demo accounts
+(passwords are scrypt-hashed, never plaintext). Seeding only happens when the
+data directory is new. The IdP signing keypair is generated on first use and
+stored encrypted at `data/keys/idp-signing.key` (0600). **A corrupt signing key
+file is never silently replaced** — the app fails loudly instead, because a
+silent re-key would invalidate every issued token without warning.
+
+### Environment variables
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PA_ENC_KEY` | *(required)* | Base64-encoded 32-byte AES-256-GCM key for records at rest |
+| `PORT` | `3000` | Listen port |
+| `DATA_DIR` | `./data` | Storage root (gitignored) |
+| `IDP_ISSUER` | `http://localhost:<PORT>/idp` | JWT `iss` claim accepted on verification |
+| `IDP_AUDIENCE` | `prior-auth-api` | JWT `aud` claim accepted on verification |
+| `IDP_JWKS_URL` | `<issuer>/.well-known/jwks.json` | JWKS endpoint (allowlist; cached 60s) |
+| `PA_PUBLIC_BASE_URL` | derived from `PORT` | Public origin used in the subscription SSRF allowlist |
+| `PA_RATE_TOKEN_PER_MIN` | `10` | Per-IP limit on `POST /idp/token` |
+| `PA_RATE_GLOBAL_PER_MIN` | `300` | Per-IP limit on all other routes |
+| `SCRYPT_N` / `SCRYPT_R` / `SCRYPT_P` | `16384` / `8` / `1` | scrypt work factor for passwords |
+
+### Demo accounts
+
+Password for every demo account: `demo-password`.
+
+| Username | Role | Identity |
+| --- | --- | --- |
+| `dr.foster` | provider | Dr. Foster at Riverside Family Practice (`prov-foster` @ `org-riverside`) |
+| `dr.alvarez` | provider | Dr. Alvarez at Riverside (`prov-alvarez` @ `org-riverside`) |
+| `dr.raman` | provider | Dr. Raman at Summit Specialty (`prov-raman` @ `org-summit`) |
+| `payer.meridian` | payerReviewer | Meridian Health Plan reviewer (`org-meridian`) |
+| `member.alice` | member | Alice on Meridian PPO (`member-alice`) |
+| `member.omar` | member | Omar on Meridian HMO (`member-omar`) |
+| `member.lena` | member | Lena on Cascade Basic (`member-lena`) |
+
+The seed data intentionally includes historical links (a terminated
+provider↔office link, a terminated office↔plan participation) so tests can
+prove terminated relationships are rejected.
+
+## Walkthrough
+
+### 1. Get a token
+
+```bash
+TOKEN=$(curl -s -X POST http://localhost:3000/idp/token \
+  -H 'content-type: application/json' \
+  -d '{"username":"dr.foster","password":"demo-password"}' | jq -r .access_token)
+```
+
+The token is an ES256 JWT carrying `sub`, `role`, `scope`, and **hint claims**
+for the account's identity links (`practitioner` + `office` for providers,
+`payer` for reviewers, `member` for members). Tokens live 15 minutes.
+
+### 2. Submit a prior authorization
+
+`POST /fhir/R4/Claim/$submit` takes a Bundle (type `collection`) containing the
+`Claim` plus its supporting resources. The server re-verifies every claimed
+link against the store — claims are hints, the store is truth:
+
+```bash
+curl -s -X POST http://localhost:3000/fhir/R4/Claim/$submit \
+  -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{
+  "resourceType": "Bundle", "type": "collection",
+  "entry": [
+    { "fullUrl": "urn:uuid:11111111-1111-4111-8111-111111111111",
+      "resource": { "resourceType": "Patient", "id": "member-alice",
+        "identifier": [{ "system": "http://terminology.hl7.org/CodeSystem/v2-0301", "value": "MB-MER-0001" }] } },
+    { "fullUrl": "urn:uuid:22222222-2222-4222-8222-222222222222",
+      "resource": { "resourceType": "Organization", "id": "org-meridian" } },
+    { "fullUrl": "urn:uuid:33333333-3333-4333-8333-333333333333",
+      "resource": { "resourceType": "Practitioner", "id": "prov-foster" } },
+    { "fullUrl": "urn:uuid:44444444-4444-4444-8444-444444444444",
+      "resource": { "resourceType": "Coverage", "id": "coverage-member-alice", "status": "active",
+        "beneficiary": { "reference": "Patient/member-alice" },
+        "payor": [{ "reference": "Organization/org-meridian" }],
+        "identifier": [{ "system": "http://terminology.hl7.org/CodeSystem/v2-0301", "value": "MB-MER-0001" }] } },
+    { "fullUrl": "urn:uuid:55555555-5555-4555-8555-555555555555",
+      "resource": { "resourceType": "Claim", "status": "active", "use": "preauthorization",
+        "type": { "coding": [{ "system": "http://terminology.hl7.org/CodeSystem/claim-type", "code": "professional" }] },
+        "patient": { "reference": "Patient/member-alice" },
+        "insurer": { "reference": "Organization/org-meridian" },
+        "provider": { "reference": "Practitioner/prov-foster" },
+        "created": "2027-01-15T10:00:00Z",
+        "billablePeriod": { "start": "2027-02-15", "end": "2027-02-15" },
+        "insurance": [{ "sequence": 1, "coverage": { "reference": "Coverage/coverage-member-alice" } }],
+        "item": [{ "sequence": 1,
+          "productOrService": { "coding": [{ "system": "http://www.ama-assn.org/go/cpt", "code": "93458" }] },
+          "servicedDate": "2027-02-15" }] } }
+  ]}'
+```
+
+What gets verified (any failure → `400` OperationOutcome with `diagnostics`):
+
+- the token's practitioner/office links exist and are **active** (store, not token);
+- the member identifier resolves to a member record, and the office↔plan and
+  member↔pay-span links hold;
+- the member has an **active pay span covering every item service date**
+  (`servicedDate`/`servicedPeriod`, else `billablePeriod` as fallback);
+- the service code is a product of the resolved plan;
+- the submitting office participates in the resolved plan.
+
+New submissions answer `201` with a `Bundle` (type `collection`) containing the
+stored `Claim` and a pended `ClaimResponse`.
+
+### 3. Reviewer decides
+
+The PAS IG deliberately treats the payer backend as a black box, so this
+example adds an **example-specific** operation, declared in the CapabilityStatement:
+
+```bash
+REVIEWER=$(curl -s -X POST http://localhost:3000/idp/token \
+  -H 'content-type: application/json' \
+  -d '{"username":"payer.meridian","password":"demo-password"}' | jq -r .access_token)
+
+curl -s -X POST "http://localhost:3000/fhir/R4/Claim/$CLAIM_ID/\$review" \
+  -H "authorization: Bearer $REVIEWER" -H 'content-type: application/json' \
+  -d '{"decision":"approve","note":"Meets medical policy"}'
+```
+
+`decision` is one of `approve`/`deny`/`pended` (whole claim), or `items` with
+per-item `decision` values (`{ "items": [{ "sequence": 1, "decision": "deny" }] }`)
+— exactly one of the two. Decisions land as per-item adjudications carrying the
+PAS `reviewAction` extension and bump the `ClaimResponse` version.
+
+### 4. Inquire
+
+Any entitled party (the submitting office, the payer, the member) can query:
+
+```bash
+curl -s -X POST http://localhost:3000/fhir/R4/Claim/$inquiry \
+  -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{ "resourceType": "Bundle", "type": "collection",
+        "entry": [{ "fullUrl": "urn:uuid:00000000-0000-4000-8000-000000000000",
+                    "resource": { "resourceType": "Claim", "id": "'"$CLAIM_ID"'" } }] }'
+```
+
+Each entry is answered or answered-with a suppressed `OperationOutcome` warning
+entry (entitlement failures never leak why).
+
+### 5. Update (ClaimUpdate transaction)
+
+Re-submit `$submit` with the same `Claim.id`; items carry PAS extensions
+(`infoChanged` / `infoCancelled`, or `certificationType=3` to cancel the whole
+request). Updates answer `200`. Denied/cancelled claims cannot be updated (`409`).
+
+### 6. Subscriptions and the demo webhook
+
+```bash
+curl -s -X POST http://localhost:3000/fhir/R4/Subscription \
+  -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{ "criteria": "ClaimResponse.patient=Patient/member-alice",
+        "endpoint": "http://localhost:3000/demo/webhook" }'
+```
+
+Rest-hook delivery posts matching `ClaimResponse` resources to the endpoint.
+**SSRF guard:** endpoints are restricted at creation time to this server's own
+origin (`PA_PUBLIC_BASE_URL` plus localhost/127.0.0.1 on `PORT`), so the only
+reachable receiver is the built-in `/demo/webhook`. Delivery is
+fire-and-forget and audited; failures are recorded, never thrown. Supported
+criteria: `ClaimResponse`, `ClaimResponse.patient=Patient/{id}`,
+`ClaimResponse.insurer=Organization/{id}`.
+
+### 7. Member self-access (HIPAA §164.524)
+
+Members read only their own resources via standard FHIR patterns:
+
+```bash
+ALICE=$(curl -s -X POST http://localhost:3000/idp/token \
+  -H 'content-type: application/json' \
+  -d '{"username":"member.alice","password":"demo-password"}' | jq -r .access_token)
+
+curl -s "http://localhost:3000/fhir/R4/Claim?patient=Patient/member-alice" -H "authorization: Bearer $ALICE"
+curl -s "http://localhost:3000/fhir/R4/ClaimResponse?patient=member-alice" -H "authorization: Bearer $ALICE"
+curl -s http://localhost:3000/fhir/R4/Patient/member-alice -H "authorization: Bearer $ALICE"
+curl -s http://localhost:3000/fhir/R4/Coverage/coverage-member-alice -H "authorization: Bearer $ALICE"
+```
+
+Bare ids and `Patient/{id}` references are both accepted for the `patient`
+search parameter. Anyone else's resources answer `404` — existence is hidden.
+
+## API surface
+
+| Endpoint | Methods | Purpose |
+| --- | --- | --- |
+| `/healthz` | GET | Liveness (public, no PHI) |
+| `/idp/token` | POST | Mock IdP: username/password → ES256 JWT |
+| `/idp/.well-known/jwks.json` | GET | Public JWKS for token verification |
+| `/fhir/R4/metadata` | GET | CapabilityStatement (PAS + example-specific `$review`) |
+| `/fhir/R4/Claim/$submit` | POST | New preauthorization or ClaimUpdate |
+| `/fhir/R4/Claim/$inquiry` | POST | Right-to-know inquiry |
+| `/fhir/R4/Claim/{id}/$review` | POST | **Example-specific** payer decision |
+| `/fhir/R4/Claim`, `/Claim/{id}` | GET | Search/read (office, payer, member scopes) |
+| `/fhir/R4/ClaimResponse`, `/ClaimResponse/{id}` | GET | Search/read |
+| `/fhir/R4/Subscription`, `/Subscription/{id}` | GET/POST/DELETE | Rest-hook subscriptions |
+| `/fhir/R4/Patient/{id}`, `/Coverage/{id}` | GET | Member self-resources |
+| `/fhir/R4/Organization/{id}`, `/Practitioner/{id}`, `/PractitionerRole/{id}` | GET | Reference resources |
+| `/demo/webhook` | POST | Demo subscription receiver (same-origin only) |
+
+Store ids **are** FHIR ids: `Patient/member-alice`, `Practitioner/prov-foster`,
+`Organization/org-riverside`, `Coverage/coverage-{memberId}`,
+`PractitionerRole/role-{linkId}`. Claims, ClaimResponses, and Subscriptions get
+UUID ids.
+
+## Error conventions
+
+- `401` — authentication failed (bad/expired token, wrong issuer/audience/signature).
+- `403` — authenticated but wrong scope or role.
+- `404` — nonexistent **or** not-your-resource (existence hiding; a 403 would
+  leak whether a resource exists).
+- `409` — lifecycle conflict (e.g. updating a denied/cancelled claim).
+- `429` — rate limited, with `Retry-After`.
+
+The FHIR surface always answers with `OperationOutcome`; every other route with
+plain JSON.
+
+## Security model
+
+- **Identity verification.** ES256-only allowlist; issuer, audience, expiry, and
+  signature verified on every request against the configured JWKS (cached 60s).
+  Only `jti`, `sub`, `role`, and `scope` are required claims.
+- **Per-request re-verification.** Token link claims are hints. Every request
+  re-reads provider↔office, office↔plan, and member↔pay-span records from the
+  store; a deleted or terminated link invalidates outstanding tokens
+  immediately.
+- **Encryption at rest.** AES-256-GCM, fail-closed on `PA_ENC_KEY`.
+- **Passwords.** scrypt with a constant work factor even for unknown usernames
+  (dummy verify) so timing cannot enumerate users.
+- **Audit trail.** Hash-chained JSONL (`data/audit/audit.log.jsonl`) recording
+  actor, action, resource ids, and outcome — identifiers only, never PHI.
+  `verify()` reports `{valid, count, brokenAt}`. *Limitation:* the chain is
+  forward-only, so deleting only the last line is undetectable.
+- **Rate limiting.** Per-IP token endpoint (10/min) and global (300/min), both
+  env-tunable; `429` + `Retry-After`.
+- **SSRF guard.** Subscription endpoints restricted to the server's own origin.
+- **Headers.** Security headers middleware (`x-content-type-options`,
+  `x-frame-options`, etc.); `x-powered-by` disabled.
+- **Input validation.** Ajv schemas on every request body; strict bundle
+  validation for `$submit` (FHIR id shape, reference resolution, required
+  fields).
+
+### HIPAA alignment (this example, not legal advice)
+
+- §164.312(a)(2)(iv) encryption at rest — implemented as *required* (fail closed).
+- §164.312(b) audit controls — hash-chained audit log with integrity verification.
+- §164.524 individual access — members get standard FHIR search/read on their
+  own Claim/ClaimResponse plus Patient/Coverage resources; others get 404s.
+- §164.308(a)(1) access management — least-privilege scopes per role.
+
+### OWASP practices
+
+- Broken Access Control: role+scope checks on every route, existence-hiding 404s,
+  per-request link re-verification.
+- Cryptographic Failures: AES-256-GCM at rest, ES256 JWTs, scrypt passwords.
+- Injection: no dynamic query building (file store keyed by id), Ajv-validated
+  bodies, no `eval`/shell interpolation anywhere.
+- SSRF: same-origin allowlist for subscription endpoints.
+- Security Misconfiguration: fail-closed startup, security headers, no stack
+  traces in responses, `x-powered-by` off.
+- Identification & Authentication Failures: strict JWT validation, rate-limited
+  token endpoint, no user enumeration via timing.
+
+## Documented deviations from the IG
+
+- **`$review` is example-specific.** PAS v2.2.1 has no standard decision
+  operation (payer backends are black boxes). This example adds
+  `POST /Claim/{id}/$review`, declared as an extension in the CapabilityStatement.
+- **Plan tie-break.** When multiple plans could match, the resolver prefers
+  plans where the submitting office has active participation over service-date
+  ordering, then falls back to lexicographic plan id. (The IG leaves plan
+  selection to the payer's business rules.)
+- **Service-date fallback.** Items without `servicedDate`/`servicedPeriod` fall
+  back to `billablePeriod` start/end for pay-span coverage checks.
+- **urn:uuid matching.** `fullUrl` comparison is case-insensitive; the
+  `urn:uuid:` *prefix* match for reference resolution is case-sensitive.
+- **Dead defensive code.** A few branches (e.g. coverage-filter rejections that
+  the seed data can never trigger) exist for defense in depth and are uncovered
+  by tests by design.
+
+## Tests
+
+```bash
+npm test               # node --test — 12 files, one boot per file
+npm run test:coverage  # c8 with 90% gates on statements/branches/functions/lines
+```
+
+Test conventions: `test/helpers.js` `bootApp()` sets the environment (ephemeral
+`DATA_DIR`, fresh `PA_ENC_KEY`, lowered scrypt work factor) and dynamically
+imports the app — call it **exactly once per test file** (node --test runs each
+file in its own process). Identity links and pay spans are seed-only: tests
+mutate the store directly (capture → mutate → restore) to prove per-request
+re-verification reacts. See `AGENTS.md` for the full set of rules.
+
+Known dependency note: `npm audit` reports 4 moderate advisories in the c8
+dev-dependency chain (glob/minimatch via test-exclude). They are dev-only DoS
+advisories with no non-breaking fix; the pin matches the petshop example.
+
+## Project layout
+
+```
+priorAuth/
+├── index.js              # entry: listens, graceful SIGTERM/SIGINT shutdown
+├── app.js                # SimpleExpress createApp (autoloader mounts routes/)
+├── routes/               # convention routes: /healthz, /demo/webhook, /idp, /fhir/R4
+├── idp/                  # mock IdP: signing plugin, token + JWKS routes
+├── fhir/                 # FHIR sub-app: auth middleware + operation routes
+├── middleware/           # access log, security headers, body, rate limit, errors
+├── plugins/              # store (encrypted FileStore), crypto, audit, identity,
+│                         #   passwords, tokens
+├── lib/                  # config, errors, fhir helpers, pas helpers, notify,
+│                         #   validate-bundle, capability, seed data
+├── test/                 # node --test suites + helpers
+├── data/                 # gitignored runtime storage (encrypted)
+├── plan.md               # the build plan
+└── AGENTS.md             # rules for AI agents working in this folder
+```

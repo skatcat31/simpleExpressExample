@@ -1,0 +1,104 @@
+// CapabilityStatement for the FHIR R4 surface. Everything this server
+// supports — interactions, search parameters, and operations — is declared
+// here (FHIR servers are expected to publish one at [base]/metadata).
+
+const FHIR_VERSION = '4.0.1';
+
+function readInteraction(...codes) {
+  return codes.map((code) => ({ code }));
+}
+
+function operation(name, documentation) {
+  return { name, documentation };
+}
+
+export function buildCapabilityStatement() {
+  return {
+    resourceType: 'CapabilityStatement',
+    status: 'active',
+    date: new Date().toISOString(),
+    kind: 'instance',
+    fhirVersion: FHIR_VERSION,
+    format: ['application/fhir+json'],
+    implementation: {
+      description:
+        'SimpleExpress FHIR R4 prior-authorization example (Da Vinci PAS-style). ' +
+        'Security: ES256 JWT bearer tokens; every claimed identity link is re-verified ' +
+        'against the store on each request.',
+    },
+    rest: [
+      {
+        mode: 'server',
+        documentation:
+          'Base path /fhir/R4. Errors are returned as OperationOutcome. ' +
+          '401 = missing/invalid token, 403 = wrong scope/role, 404 = nonexistent or not yours.',
+        resource: [
+          {
+            type: 'Claim',
+            interaction: readInteraction('read', 'search'),
+            search: [
+              {
+                name: 'patient',
+                type: 'reference',
+                documentation:
+                  'The subject of care. Members may search only their own Patient.',
+              },
+            ],
+            operation: [
+              operation('submit', 'Submit a new preauthorization request or a ClaimUpdate (cancel/modify).'),
+              operation('inquiry', 'Right-to-know inquiry about one or more claims.'),
+              operation(
+                'review',
+                'EXAMPLE-SPECIFIC (not part of Da Vinci PAS): payer staff decide items. ' +
+                  'The IG treats the payer backend as a black box; this operation stands in for it.',
+              ),
+            ],
+          },
+          {
+            type: 'ClaimResponse',
+            interaction: readInteraction('read', 'search'),
+            search: [
+              {
+                name: 'patient',
+                type: 'reference',
+                documentation:
+                  'The subject of care. Members may search only their own Patient.',
+              },
+            ],
+          },
+          {
+            type: 'Subscription',
+            interaction: readInteraction('read', 'search', 'create', 'delete'),
+            documentation: 'REST-hook subscriptions; endpoints are restricted to this server\'s own origin.',
+          },
+          {
+            type: 'Patient',
+            interaction: readInteraction('read'),
+            documentation: 'Read-only; members may read only their own record.',
+          },
+          {
+            type: 'Coverage',
+            interaction: readInteraction('read'),
+            documentation:
+              'Read-only demo projection of the member\'s current coverage (id: coverage-{memberId}).',
+          },
+          {
+            type: 'PractitionerRole',
+            interaction: readInteraction('read'),
+            documentation: 'Read-only; id: role-{linkId}.',
+          },
+          {
+            type: 'Organization',
+            interaction: readInteraction('read'),
+          },
+          {
+            type: 'Practitioner',
+            interaction: readInteraction('read'),
+          },
+        ],
+      },
+    ],
+  };
+}
+
+export default { buildCapabilityStatement };
