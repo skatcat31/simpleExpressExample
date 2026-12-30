@@ -220,6 +220,10 @@ export function sendError(req, res, status, payload) {
     .send(JSON.stringify(payload));
 }
 
+// parseTagValue/parseAttributeValue are off on purpose: XML arrives as
+// strings and type restoration is explicit (NUMERIC_KEYS/BOOLEAN_KEYS and
+// normalizePetXml below), so coercion follows the OpenAPI schemas instead
+// of parser heuristics.
 const xmlParser = new XMLParser({
   ignoreAttributes: true,
   parseTagValue: false,
@@ -256,6 +260,9 @@ function coerceValue(value, key) {
   return value;
 }
 
+// Unwraps the spec's xml.wrapped containers (photoUrls.photoUrl, tags.tag)
+// into arrays; empty elements ('' / null) become [] so required-field
+// validation sees an array, never a string.
 function normalizePetXml(raw) {
   const pet = { ...raw };
 
