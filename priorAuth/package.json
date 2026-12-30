@@ -1,0 +1,46 @@
+{
+  "name": "priorauth-example",
+  "version": "0.1.0",
+  "description": "A FHIR R4 prior-authorization example of the Simple Express autoloader with strict JWT identity verification and HIPAA-aligned safeguards",
+  "type": "module",
+  "main": "index.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node index.js",
+    "test": "node --test",
+    "test:coverage": "c8 node --test",
+    "verify-data": "node scripts/verify-data.mjs",
+    "rotate-key": "node scripts/rotate-key.mjs",
+    "demo": "node scripts/demo.mjs"
+  },
+  "repository": {
+    "url": "git+https://github.com/skatcat31/simpleExpressExample.git",
+    "type": "git+https"
+  },
+  "keywords": [
+    "simple",
+    "express",
+    "example",
+    "fhir",
+    "prior-authorization",
+    "healthcare",
+    "security"
+  ],
+  "author": "Robert Mennell",
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/skatcat31/simpleExpressExample/issues"
+  },
+  "homepage": "https://github.com/skatcat31/simpleExpressExample#readme",
+  "dependencies": {
+    "ajv": "^8.17.1",
+    "express": "^5.3.0",
+    "jose": "^6.0.0",
+    "simpleexpress": "^2.1.0"
+  },
+  "devDependencies": {
+    "c8": "^12.0.0"
+  }
+}
