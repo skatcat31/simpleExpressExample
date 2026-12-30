@@ -7,6 +7,11 @@ import { randomUUID } from 'node:crypto';
 const PAS_BASE = 'http://hl7.org/fhir/us/davinci-pas/StructureDefinition';
 
 export const EXTENSION_REVIEW_ACTION = `${PAS_BASE}/extension-reviewAction`;
+// Nested inside extension-reviewAction: the X12 306 review action code.
+export const EXTENSION_REVIEW_ACTION_CODE = `${PAS_BASE}/extension-reviewActionCode`;
+// §spec-36/37: authorized-detail carrier on ClaimResponse.item/addItem
+// (productOrServiceCode, modifier, unitPrice, quantity sub-extensions).
+export const EXTENSION_ITEM_AUTHORIZED_DETAIL = `${PAS_BASE}/extension-itemAuthorizedDetail`;
 export const EXTENSION_INFO_CHANGED = `${PAS_BASE}/extension-infoChanged`;
 // §spec-69: the cancel marker is a MODIFIER extension — its IG URL is
 // modifierextension-infoCancelled and it lives on modifierExtension.
@@ -20,6 +25,19 @@ export const EXTENSION_ITEM_TRACE_NUMBER = `${PAS_BASE}/extension-itemTraceNumbe
 // only the value shapes are enforced.
 export const X12_CERTIFICATION_TYPE_SYSTEM = 'https://codesystem.x12.org/005010/1322';
 export const X12_REQUEST_TYPE_SYSTEM = 'https://codesystem.x12.org/005010/1525';
+// §spec-36: X12 278 review action codes (2000B REVIEW-ACTION / TR3 list 306).
+export const X12_REVIEW_ACTION_SYSTEM = 'https://codesystem.x12.org/005010/306';
+
+// The example's simplified review decisions mapped to X12 306 codes. The
+// `certified` flag decides whether an authorization number is emitted (only
+// certified decisions carry one, per the IG's response examples).
+export const REVIEW_ACTION_CODES = {
+  approved: { code: 'A1', display: 'Certified in total', certified: true },
+  denied: { code: 'A3', display: 'Not Certified', certified: false },
+  pended: { code: 'A4', display: 'Pending', certified: false },
+  modify: { code: 'A6', display: 'Modified', certified: true },
+  cancelled: { code: 'C', display: 'Cancelled', certified: false },
+};
 
 // Resource types allowed inside a PAS request bundle (supporting information
 // plus the resources the Claim references). Anything else is rejected.
@@ -88,11 +106,42 @@ export function reference(type, id) {
   return { reference: `${type}/${type === 'Patient' ? id : id}` };
 }
 
-export function reviewActionExtension(code) {
-  return {
-    url: EXTENSION_REVIEW_ACTION,
-    extension: [{ url: 'code', valueCode: code }],
-  };
+// The IG's reviewAction shape (§spec-36 and the response examples): a
+// reviewAction extension wrapping a `number` sub-extension (the authorization
+// number, certified decisions only) and the nested reviewActionCode
+// extension (X12 306 CodeableConcept).
+export function reviewActionExtension(reviewCode, { number } = {}) {
+  const action = REVIEW_ACTION_CODES[reviewCode];
+  if (!action) {
+    throw new Error(`Unknown review decision: ${reviewCode}`);
+  }
+  const extension = [];
+  if (action.certified && number) {
+    extension.push({ url: 'number', valueString: number });
+  }
+  extension.push({
+    url: EXTENSION_REVIEW_ACTION_CODE,
+    valueCodeableConcept: {
+      coding: [{ system: X12_REVIEW_ACTION_SYSTEM, code: action.code, display: action.display }],
+    },
+  });
+  return { url: EXTENSION_REVIEW_ACTION, extension };
+}
+
+// §spec-36/37: the itemAuthorizedDetail extension (authorized detail on
+// ClaimResponse.addItem — productOrServiceCode/quantity/unitPrice/modifier).
+export function itemAuthorizedDetailExtension({ productOrService, quantity, unitPrice } = {}) {
+  const extension = [];
+  if (productOrService) {
+    extension.push({ url: 'productOrServiceCode', valueCodeableConcept: productOrService });
+  }
+  if (quantity !== undefined && quantity !== null) {
+    extension.push({ url: 'quantity', valueQuantity: { value: quantity, unit: 'Units' } });
+  }
+  if (unitPrice) {
+    extension.push({ url: 'unitPrice', valueMoney: unitPrice });
+  }
+  return { url: EXTENSION_ITEM_AUTHORIZED_DETAIL, extension };
 }
 
 export function infoChangedExtension() {
@@ -142,10 +191,11 @@ export function getExtension(element, url) {
 
 export function reviewActionCode(element) {
   const ext = getExtension(element, EXTENSION_REVIEW_ACTION);
-  const codeExtension = Array.isArray(ext?.extension)
-    ? ext.extension.find((child) => child?.url === 'code')
+  const actionExt = Array.isArray(ext?.extension)
+    ? ext.extension.find((child) => child?.url === EXTENSION_REVIEW_ACTION_CODE)
     : undefined;
-  return typeof codeExtension?.valueCode === 'string' ? codeExtension.valueCode : undefined;
+  const coding = actionExt?.valueCodeableConcept?.coding?.[0];
+  return typeof coding?.code === 'string' ? coding.code : undefined;
 }
 
 // Resolve a FHIR reference against a bundle's entries. Supports urn:uuid
@@ -222,6 +272,8 @@ export function ifMatchMatches(header, resource) {
 
 export default {
   EXTENSION_REVIEW_ACTION,
+  EXTENSION_REVIEW_ACTION_CODE,
+  EXTENSION_ITEM_AUTHORIZED_DETAIL,
   EXTENSION_INFO_CHANGED,
   EXTENSION_INFO_CANCELLED,
   EXTENSION_CERTIFICATION_TYPE,
@@ -229,6 +281,8 @@ export default {
   EXTENSION_ITEM_TRACE_NUMBER,
   X12_CERTIFICATION_TYPE_SYSTEM,
   X12_REQUEST_TYPE_SYSTEM,
+  X12_REVIEW_ACTION_SYSTEM,
+  REVIEW_ACTION_CODES,
   ALLOWED_BUNDLE_RESOURCE_TYPES,
   ATTACHMENT_RESOURCE_TYPES,
   IDENTITY_RESOURCE_TYPES,
@@ -238,6 +292,7 @@ export default {
   meta,
   reference,
   reviewActionExtension,
+  itemAuthorizedDetailExtension,
   infoChangedExtension,
   infoCancelledExtension,
   certificationTypeExtension,

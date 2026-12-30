@@ -362,7 +362,10 @@ function validateClaim(claim) {
 
 // --- reference graph (§spec-13/18/20/65/67) --------------------------------
 
-function collectReferences(value, out = []) {
+// Collect every Reference.reference string anywhere in a resource (arrays
+// and nested objects alike). Exported for the response echo builder
+// (20-claim.js), which walks the same reference graph as the validator.
+export function collectReferences(value, out = []) {
   if (Array.isArray(value)) {
     for (const item of value) {
       collectReferences(item, out);
@@ -406,8 +409,7 @@ function buildBundleIndex(entries) {
 
 
 // §spec-13/18/67: traverse every reference from the Claim through the bundle
-// transitively. Every reference must resolve; returns the visited entries so
-// unreachable (orphan) entries can be rejected.
+// transitively; every reference must resolve. Returns the visited entries.
 function traverseReferences(entries, startEntry, resolveEntry) {
   const visited = new Set();
   const queue = [startEntry];
@@ -643,28 +645,28 @@ export function validateSubmitBundle(body) {
 }
 
 // Validate a $inquiry bundle: one or more Claim entries, each with an id.
+// Returns the Claim ENTRIES (not just resources): the response echoes each
+// entitled Claim under the fullUrl its request entry used (§spec-33).
 export function validateInquiryBundle(body) {
   if (!isPlainObject(body) || body.resourceType !== 'Bundle' || !Array.isArray(body.entry) || body.entry.length === 0) {
     throw new HttpError(400, 'Inquiry body must be a Bundle with at least one entry', {
       issueCode: 'required',
     });
   }
-  const claims = body.entry
-    .map((entry) => entry?.resource)
-    .filter((resource) => resource?.resourceType === 'Claim');
-  if (claims.length === 0) {
+  const entries = body.entry.filter((entry) => entry?.resource?.resourceType === 'Claim');
+  if (entries.length === 0) {
     throw new HttpError(400, 'Inquiry bundle must contain at least one Claim', {
       issueCode: 'required',
     });
   }
-  for (const claim of claims) {
-    if (typeof claim.id !== 'string' || !ID_RE.test(claim.id)) {
+  for (const entry of entries) {
+    if (typeof entry.resource.id !== 'string' || !ID_RE.test(entry.resource.id)) {
       throw new HttpError(400, 'Each inquired Claim must carry a valid id', {
         issueCode: 'required',
       });
     }
   }
-  return claims;
+  return entries;
 }
 
-export default { validateSubmitBundle, validateInquiryBundle };
+export default { validateSubmitBundle, validateInquiryBundle, collectReferences };

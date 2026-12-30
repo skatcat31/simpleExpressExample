@@ -1,8 +1,10 @@
 // Supporting-resource persistence (M3): $submit persists clinical/supporting
 // entries as the claim's attachments (state.attachments), canonicalizes
-// request-scoped urn:uuid references into durable Type/id forms, and $inquiry
-// returns Claim + ClaimResponse + attachments. Identity resources are never
-// copied — the store stays the truth. ClaimUpdates do not mutate attachments.
+// request-scoped urn:uuid references into durable Type/id forms, and echoes
+// the full Claim closure in the $submit response (§spec-30/33). $inquiry
+// returns ClaimResponse + Claim + attachments. Identity resources are never
+// COPIED to the store — the store stays the truth (response echoing is not
+// copying). ClaimUpdates do not mutate attachments.
 
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
@@ -197,24 +199,43 @@ after(async () => {
   await env.cleanup();
 });
 
-test('$submit persists one attachment per clinical entry; the response echoes only Claim + ClaimResponse', async () => {
+test('$submit persists one attachment per clinical entry; the response echoes the full Claim closure', async () => {
   const record = await env.store.get('claims', richClaimId);
   assert.equal(record.state.attachments.length, CLINICAL_TYPES.length);
   assert.deepEqual(
     record.state.attachments.map((attachment) => attachment.resourceType).sort(),
     [...CLINICAL_TYPES].sort(),
   );
-  // The submit response itself carries no attachment entries: attachments
-  // live server-side and surface through $inquiry.
+  // §spec-30/33: the response bundle starts with the ClaimResponse, echoes
+  // the stored Claim second, and carries the full reference closure — the
+  // attachments and the identity resources the request carried, each under
+  // its request fullUrl. (Nothing is COPIED to the store: the store stays
+  // the truth; echoing is a response-shape concern.)
   const types = richSubmitJson.entry.map((entry) => entry.resource.resourceType);
-  assert.deepEqual([...types].sort(), ['Claim', 'ClaimResponse']);
+  assert.equal(types[0], 'ClaimResponse');
+  assert.equal(types[1], 'Claim');
+  for (const clinical of CLINICAL_TYPES) {
+    assert.equal(types.filter((type) => type === clinical).length, 1, `${clinical} echoed once`);
+  }
+  for (const identity of ['Patient', 'Coverage', 'Organization', 'Practitioner']) {
+    assert.ok(types.includes(identity), `${identity} echoed from the request`);
+  }
+  // Every echoed resource keeps its request fullUrl (§spec-33).
+  const byTypeInResponse = (resourceType) =>
+    richSubmitJson.entry.find((entry) => entry.resource.resourceType === resourceType);
+  assert.equal(byTypeInResponse('Condition').fullUrl, URNS.condition);
+  assert.equal(byTypeInResponse('DocumentReference').fullUrl, URNS.document);
+  assert.equal(byTypeInResponse('QuestionnaireResponse').fullUrl, URNS.questionnaire);
+  assert.equal(byTypeInResponse('MedicationRequest').fullUrl, URNS.medication);
+  assert.equal(byTypeInResponse('Encounter').fullUrl, URNS.encounter);
+  assert.equal(byTypeInResponse('Location').fullUrl, URNS.location);
 });
 
-test('$inquiry returns Claim + ClaimResponse + attachments, never identity resources', async () => {
+test('$inquiry returns ClaimResponse + Claim + attachments, never identity resources', async () => {
   const bundle = await inquire(tokens.foster, richClaimId);
   const types = bundle.entry.map((entry) => entry.resource.resourceType);
-  assert.equal(types[0], 'Claim');
-  assert.equal(types[1], 'ClaimResponse');
+  assert.equal(types[0], 'ClaimResponse');
+  assert.equal(types[1], 'Claim');
   for (const clinical of CLINICAL_TYPES) {
     assert.equal(byType(bundle, clinical).length, 1, `${clinical} must come back once`);
   }
@@ -227,7 +248,7 @@ test('references are canonicalized: urns become durable Type/id references', asy
   const bundle = await inquire(tokens.foster, richClaimId);
   const condition = byType(bundle, 'Condition')[0].resource;
   const document = byType(bundle, 'DocumentReference')[0].resource;
-  const claim = bundle.entry[0].resource;
+  const claim = bundle.entry.find((entry) => entry.resource.resourceType === 'Claim').resource;
 
   // Generated ids: server-stamped UUIDs on the persisted attachments.
   assert.match(condition.id, /^[0-9a-f-]{36}$/);
@@ -263,7 +284,8 @@ test('client-provided attachment ids are kept (Type/id references stay resolvabl
   const condition = byType(inquiry, 'Condition')[0].resource;
   assert.equal(condition.id, 'my-condition');
   assert.equal(
-    inquiry.entry[0].resource.supportingInfo[0].valueReference.reference,
+    inquiry.entry.find((entry) => entry.resource.resourceType === 'Claim').resource
+      .supportingInfo[0].valueReference.reference,
     'Condition/my-condition',
   );
   // urn-addressable references inside the attachment are canonicalized too.
@@ -348,5 +370,5 @@ test('a claim submitted without supporting entries stores an empty attachment li
   assert.deepEqual(record.state.attachments, []);
   const bundle = await inquire(tokens.foster, parts.claim.id);
   const types = bundle.entry.map((entry) => entry.resource.resourceType);
-  assert.deepEqual(types, ['Claim', 'ClaimResponse']);
+  assert.deepEqual(types, ['ClaimResponse', 'Claim']);
 });

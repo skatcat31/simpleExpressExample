@@ -2,11 +2,12 @@
 //
 // The Da Vinci PAS IG deliberately treats the payer backend as a black box
 // (no standard decision operation exists), so this example adds one: payer
-// reviewers decide items (approve/deny/pended) through this endpoint. It is
-// declared as an example-specific extension in the CapabilityStatement and
-// README. Everything else about the flow is standard PAS: decisions land as
-// per-item adjudications carrying the reviewAction extension, and matching
-// subscriptions are notified.
+// reviewers decide items (approve/deny/pended/modify) through this endpoint.
+// It is declared as an example-specific extension in the CapabilityStatement
+// and README. Everything else about the flow is standard PAS: decisions land
+// as per-item adjudications carrying the reviewAction extension (§spec-36
+// X12 306 codes), a "modify" decision returns the authorized detail as a
+// ClaimResponse.addItem (§spec-37), and matching subscriptions are notified.
 
 import { Router } from 'express';
 import Ajv from 'ajv';
@@ -15,6 +16,7 @@ import { ifMatchMatches, isSafeId } from '../../lib/fhir.js';
 import {
   REVIEW_APPROVED,
   REVIEW_DENIED,
+  REVIEW_MODIFY,
   REVIEW_PENDED,
   applyItemDecision,
   bumpVersion,
@@ -28,7 +30,7 @@ const ajv = new Ajv({ allErrors: false });
 const reviewSchema = ajv.compile({
   type: 'object',
   properties: {
-    decision: { enum: ['approve', 'deny', 'pended'] },
+    decision: { enum: ['approve', 'deny', 'pended', 'modify'] },
     note: { type: 'string', maxLength: 500 },
     reason: { type: 'object' },
     items: {
@@ -39,7 +41,9 @@ const reviewSchema = ajv.compile({
         required: ['sequence', 'decision'],
         properties: {
           sequence: { type: 'integer', minimum: 1 },
-          decision: { enum: ['approve', 'deny', 'pended'] },
+          decision: { enum: ['approve', 'deny', 'pended', 'modify'] },
+          // §spec-36: partial-quantity approval IS the modify case — the
+          // route rejects approvedUnits on any other decision.
           approvedUnits: { type: 'integer', minimum: 0 },
           reason: { type: 'object' },
         },
@@ -55,6 +59,7 @@ const DECISION_TO_REVIEW = {
   approve: REVIEW_APPROVED,
   deny: REVIEW_DENIED,
   pended: REVIEW_PENDED,
+  modify: REVIEW_MODIFY,
 };
 
 // A CodeableConcept is usable when it carries at least one coding with a
@@ -110,7 +115,7 @@ router.post('/:id/$review', async (req, res, next) => {
     if (!reviewSchema(req.body)) {
       throw new HttpError(
         400,
-        'Body must contain "decision" and/or "items" (approve | deny | pended)',
+        'Body must contain "decision" and/or "items" (approve | deny | pended | modify)',
         { issueCode: 'required' },
       );
     }
@@ -149,6 +154,9 @@ router.post('/:id/$review', async (req, res, next) => {
     }
 
     const claimSequences = new Set(record.resource.item.map((item) => item.sequence));
+    const claimItemBySequence = new Map(
+      record.resource.item.map((item) => [item.sequence, item]),
+    );
     const decisionsToApply = [];
     if (Array.isArray(items)) {
       const seen = new Set();
@@ -163,11 +171,27 @@ router.post('/:id/$review', async (req, res, next) => {
         if (record.state.cancelledItems.includes(item.sequence)) {
           throw new HttpError(400, 'Cancelled items cannot be reviewed');
         }
+        if (item.approvedUnits !== undefined && item.decision !== 'modify') {
+          // §spec-36: a partial-quantity approval IS the modify case; on
+          // approve/deny/pended the quantity would have nowhere to land.
+          throw new HttpError(
+            400,
+            `Item ${item.sequence} "approvedUnits" requires the "modify" decision`,
+            { issueCode: 'invalid' },
+          );
+        }
         decisionsToApply.push({
           sequence: item.sequence,
           reviewCode: DECISION_TO_REVIEW[item.decision],
           reason: item.reason,
           quantity: item.approvedUnits,
+          // §spec-37: the authorized detail echoes the requested service —
+          // R4's ClaimResponse.addItem requires productOrService, and the
+          // request is the only source for it.
+          productOrService:
+            item.decision === 'modify'
+              ? claimItemBySequence.get(item.sequence)?.productOrService
+              : undefined,
         });
       }
     }
@@ -180,6 +204,10 @@ router.post('/:id/$review', async (req, res, next) => {
             sequence,
             reviewCode: DECISION_TO_REVIEW[decision],
             reason,
+            productOrService:
+              decision === 'modify'
+                ? claimItemBySequence.get(sequence)?.productOrService
+                : undefined,
           });
         }
       }
@@ -189,6 +217,7 @@ router.post('/:id/$review', async (req, res, next) => {
       applyItemDecision(responseRecord.resource, entry.sequence, entry.reviewCode, {
         reason: entry.reason,
         quantity: entry.quantity,
+        productOrService: entry.productOrService,
       });
       record.state.decisions[entry.sequence] = entry.reviewCode;
     }

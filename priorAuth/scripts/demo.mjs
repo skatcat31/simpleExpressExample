@@ -346,7 +346,8 @@ async function main() {
     const second = await submit(foster, buildSubmitBundle({ date: '2027-02-16', code: '70551' }));
     step('3. second $submit (for pagination)', second.status === 201);
 
-    // 4. $review with per-item enrichment, guarded by If-Match.
+    // 4. $review with a modify decision (partial-quantity approval is the
+    // modify case, §spec-36), enriched with a reason, guarded by If-Match.
     const readBefore = await call('GET', `/fhir/R4/Claim/${claimId}`, { token: foster });
     const etag = readBefore.headers.get('etag');
     const reviewed = await call('POST', `/fhir/R4/Claim/${claimId}/$review`, {
@@ -356,7 +357,7 @@ async function main() {
         items: [
           {
             sequence: 1,
-            decision: 'approve',
+            decision: 'modify',
             approvedUnits: 2,
             reason: {
               coding: [
@@ -365,18 +366,21 @@ async function main() {
                   code: 'meets-policy',
                 },
               ],
-              text: 'Meets medical policy MP-12.',
+              text: 'Meets medical policy MP-12, quantity limited.',
             },
           },
         ],
       },
     });
-    const reviewedItem = reviewed.json?.item?.find((item) => item.sequence === 1);
+    const reviewedItem = reviewed.json?.item?.find((item) => item.itemSequence === 1);
+    const addedItem = reviewed.json?.addItem?.find((added) =>
+      (added.itemSequence ?? []).includes(1),
+    );
     step(
-      '4. $review with approvedUnits + reason (If-Match honored)',
+      '4. $review modify decision: approvedUnits + reason (If-Match honored)',
       reviewed.status === 200 &&
-        reviewedItem?.detail?.quantity?.value === 2 &&
-        Boolean(reviewedItem?.adjudication?.[0]?.reason),
+        Boolean(reviewedItem?.adjudication?.[0]?.reason) &&
+        addedItem?.quantity?.value === 2,
     );
 
     // 5. The same If-Match is now stale — two reviewers racing.

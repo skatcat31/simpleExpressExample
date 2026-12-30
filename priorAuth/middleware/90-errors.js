@@ -46,6 +46,13 @@ export default {
     }
 
     if (isFhirPath(req.path)) {
+      if (status >= 500) {
+        // §spec-39: the FHIR surface never answers 5XX with an
+        // OperationOutcome — empty body, detail already logged above.
+        // (See fhir/middleware/90-errors.js for the router-level handler.)
+        res.status(status).end();
+        return;
+      }
       res
         .status(status)
         .type('application/fhir+json')

@@ -40,11 +40,16 @@ import {
   bumpVersion,
   buildPendedClaimResponse,
   cancelClaimResponse,
-  collectionBundle,
+  inquiryResponseBundle,
+  pasResponseBundle,
   searchBundle,
   suppressedOutcome,
 } from '../../lib/pas.js';
-import { validateInquiryBundle, validateSubmitBundle } from '../../lib/validate-bundle.js';
+import {
+  collectReferences,
+  validateInquiryBundle,
+  validateSubmitBundle,
+} from '../../lib/validate-bundle.js';
 import {
   buildNextLink,
   matchesCreatedFilter,
@@ -401,6 +406,84 @@ async function buildCanonicalReferences(entries, claim, context) {
   return canonical;
 }
 
+// §spec-30/33: the response bundle starts with the ClaimResponse
+// (pasResponseBundle) and echoes the stored Claim second — under the
+// fullUrl its request entry used — followed by every resource the
+// ClaimResponse and the Claim reference, each under the fullUrl it had in
+// the request. spec-30 only requires the ClaimResponse's own references
+// back, but echoing the Claim additionally requires its closure so the
+// response stays reference-complete — the same BFS walk the request
+// validator runs (§spec-13). Identity resources and attachments appear when
+// the request carried them; nothing here is copied to the store.
+function buildResponseEcho(entries, claim, claimResponse, canonical = new Map()) {
+  // Resolve references to request entries: by Type/id when the entry carries
+  // one, else by the canonicalized reference the submit flow assigned it
+  // (attachments get stamped ids; identity resources map to store ids).
+  const byRef = new Map();
+  const register = (ref, entry) => {
+    if (ref && !byRef.has(ref)) {
+      byRef.set(ref, entry);
+    }
+  };
+  for (const entry of entries) {
+    const { resourceType, id } = entry.resource;
+    if (typeof id === 'string') {
+      register(`${resourceType}/${id}`, entry);
+    }
+    if (typeof entry.fullUrl === 'string') {
+      // urn:uuid references that could not be canonicalized still point at
+      // their request entry by fullUrl (§spec-16/33).
+      register(entry.fullUrl, entry);
+      register(canonical.get(entry.fullUrl.toLowerCase()), entry);
+    }
+  }
+  const echo = [];
+  const seen = new Set();
+  const queue = [];
+  const push = (fullUrl, resource) => {
+    // Echo identity: a resource already echoed keeps its slot. Id-less
+    // entries (unmappable identity resources) dedupe by fullUrl instead.
+    const key =
+      typeof resource.id === 'string' ? `${resource.resourceType}/${resource.id}` : fullUrl;
+    if (seen.has(key)) {
+      return;
+    }
+    seen.add(key);
+    echo.push({ fullUrl, resource });
+    queue.push(resource);
+  };
+  const resolveAndPush = (reference) => {
+    if (reference.startsWith('Claim/')) {
+      // The stored Claim is seeded below; ClaimResponse.request is a
+      // matching key, not an inclusion (§spec-30).
+      return;
+    }
+    const entry = byRef.get(reference);
+    if (entry) {
+      push(entry.fullUrl ?? `urn:uuid:${randomUUID()}`, entry.resource);
+    }
+  };
+  // The stored Claim goes second, under the fullUrl its request entry used:
+  // Claim.id-form updates carry the stored id on the request Claim, related
+  // form updates carry it on the related target entry (§spec-65).
+  const storedClaimEntry =
+    entries.find(
+      (entry) => entry.resource.resourceType === 'Claim' && entry.resource.id === claim.id,
+    ) ?? entries.find((entry) => entry.resource.resourceType === 'Claim');
+  push(storedClaimEntry?.fullUrl ?? `urn:uuid:${randomUUID()}`, claim);
+  // Then the ClaimResponse's own references (§spec-31), then transitively
+  // everything the echoed resources reference.
+  for (const reference of collectReferences(claimResponse)) {
+    resolveAndPush(reference);
+  }
+  while (queue.length > 0) {
+    for (const reference of collectReferences(queue.pop())) {
+      resolveAndPush(reference);
+    }
+  }
+  return echo;
+}
+
 async function handleSubmit(req, res) {
   const auth = req.auth;
   identity.requireScope(auth, 'pa.submit');
@@ -474,7 +557,7 @@ async function handleSubmit(req, res) {
   });
   await notifyClaimResponseUpdate(responseResource, record);
 
-  res.status(201).json(collectionBundle(claim, responseResource));
+  res.status(201).json(pasResponseBundle(responseResource, buildResponseEcho(entries, claim, responseResource, canonical)));
 }
 
 // Re-verify an update bundle against the store and bind it to the stored
@@ -610,7 +693,7 @@ async function handleUpdate(req, res, auth, claim, entries) {
       outcome: 'success',
     });
     await notifyClaimResponseUpdate(response.resource, existing);
-    res.status(200).json(collectionBundle(existing.resource, response.resource));
+    res.status(200).json(pasResponseBundle(response.resource, buildResponseEcho(entries, existing.resource, response.resource)));
     return;
   }
 
@@ -647,13 +730,6 @@ async function handleUpdate(req, res, auth, claim, entries) {
     // A modified item is pended again.
     existing.state.decisions[item.sequence] = REVIEW_PENDED;
     applyItemDecision(response.resource, item.sequence, REVIEW_PENDED);
-    const responseItem = response.resource.item.find((candidate) => candidate.sequence === item.sequence);
-    if (responseItem && replacement.productOrService) {
-      responseItem.detail = {
-        sequence: replacement.sequence,
-        productOrService: replacement.productOrService,
-      };
-    }
   }
 
   for (const item of cancelledItems) {
@@ -678,24 +754,27 @@ async function handleUpdate(req, res, auth, claim, entries) {
     outcome: 'success',
   });
   await notifyClaimResponseUpdate(response.resource, existing);
-  res.status(200).json(collectionBundle(existing.resource, response.resource));
+  res.status(200).json(pasResponseBundle(response.resource, buildResponseEcho(entries, existing.resource, response.resource)));
 }
 
 // $inquiry: right-to-know. Each referenced Claim is returned only when the
 // caller is entitled (member: own patient; provider: own office; payer
 // reviewer: own payer org). Everything else is suppressed — the response
 // carries an OperationOutcome warning instead (PAS §spec-49/50 spirit).
-// Entitled claims come back as Claim + ClaimResponse + the claim's persisted
-// attachments (clinical/supporting entries submitted with the claim).
+// Entitled claims come back per the inquiry response bundle profile:
+// ClaimResponse first, then each entitled Claim echoed under the fullUrl its
+// request entry used (§spec-33), then the claim's persisted attachments.
 async function handleInquiry(req, res) {
   const auth = req.auth;
   identity.requireScope(auth, 'pa.inquire');
-  const claims = validateInquiryBundle(req.body);
+  const requests = validateInquiryBundle(req.body);
 
-  const resources = [];
+  const responseEntries = [];
+  const echoEntries = [];
+  const attachmentEntries = [];
   let suppressed = 0;
-  for (const claim of claims) {
-    const record = await store.get('claims', claim.id);
+  for (const requestEntry of requests) {
+    const record = await store.get('claims', requestEntry.resource.id);
     const entitled =
       record &&
       ((auth.role === 'member' && record.state.memberId === auth.memberId) ||
@@ -705,28 +784,44 @@ async function handleInquiry(req, res) {
       suppressed += 1;
       continue;
     }
-    resources.push(record.resource);
+    // Echo the stored Claim under the fullUrl the request entry used; a
+    // request entry without one gets a fresh urn:uuid.
+    echoEntries.push({
+      fullUrl: requestEntry.fullUrl ?? `urn:uuid:${randomUUID()}`,
+      resource: record.resource,
+    });
     const response = await store.get('claimResponses', record.state.responseId);
     if (response) {
-      resources.push(response.resource);
+      responseEntries.push({
+        fullUrl: `urn:uuid:${response.resource.id}`,
+        resource: response.resource,
+      });
     }
     for (const attachment of record.state.attachments ?? []) {
-      resources.push(attachment);
+      if (attachment) {
+        attachmentEntries.push({
+          fullUrl: `urn:uuid:${attachment.id}`,
+          resource: attachment,
+        });
+      }
     }
   }
   if (suppressed > 0) {
-    resources.push(suppressedOutcome(suppressed));
+    responseEntries.push({
+      fullUrl: `urn:uuid:${randomUUID()}`,
+      resource: suppressedOutcome(suppressed),
+    });
   }
 
   await audit.record({
     actor: { sub: auth.account.id, role: auth.role },
     action: 'claim.inquired',
     resourceType: 'Claim',
-    resourceId: claims.length === 1 ? claims[0].id : null,
+    resourceId: requests.length === 1 ? requests[0].resource.id : null,
     outcome: suppressed > 0 ? `partial:${suppressed}-suppressed` : 'success',
   });
 
-  res.json(collectionBundle(...resources));
+  res.json(inquiryResponseBundle([...responseEntries, ...echoEntries, ...attachmentEntries]));
 }
 
 // GET /Claim?patient=... — member: own resources only (404 otherwise,

@@ -68,10 +68,26 @@ network service — storage is encrypted files under the gitignored `data/`.
   `Organization/org-riverside`, `Coverage/coverage-{memberId}`,
   `PractitionerRole/role-{linkId}`. Claims/ClaimResponses/subscriptions get
   UUID ids. Keep that convention when adding records.
-- **Errors split 401/403/404.** 401 = bad authentication, 403 = wrong
+- **Errors split 401/403/404; 5XX is bodyless.** 401 = bad authentication, 403 = wrong
   scope/role, 404 = nonexistent OR not-your-resource (existence hiding —
-  never leak existence of another tenant's resource). The FHIR surface always
-  answers with OperationOutcome; everything else with plain JSON.
+  never leak existence of another tenant's resource). On the FHIR surface,
+  4XX errors always answer with an OperationOutcome — except 5XX, which
+  answers with an EMPTY body and no OperationOutcome (PAS §spec-39: a 5XX is
+  a temporary service failure; resubmission may succeed, and the IG forbids
+  an OperationOutcome there). Non-FHIR surfaces (IdP, demo) keep plain JSON.
+- **PAS responses are bundles, ClaimResponse first.** `$submit` answers with a
+  PAS response bundle (`pasResponseBundle`): ClaimResponse first under
+  `urn:uuid:<its id>`, with `Bundle.identifier` (urn:uuid) + `timestamp`
+  (profile-pas-response-bundle), then the stored Claim echoed under the
+  fullUrl its request entry used, then every resource the ClaimResponse and
+  the Claim reference — each echoed resource keeps the fullUrl and identifier
+  it had in the request (§spec-30/31/33). The walk is reference-complete:
+  attachments and identity resources appear in `$submit` responses when the
+  request carried them, though they are never copied to the store.
+  `$inquiry` answers with an inquiry response bundle: ClaimResponse first,
+  then entitled Claims echoed under their request fullUrls, then the claims'
+  attachments; identity resources still never surface there (documented
+  deviation).
 - **FHIR resources stay clean.** Internal bookkeeping (store state, audit
   references, adjudication internals) must never appear in a response resource.
 - **If-Match is optional; mismatch is 412.** Concurrency-sensitive writes

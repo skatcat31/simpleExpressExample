@@ -69,16 +69,16 @@ out of example scope) · ➖ not applicable (client-side rule or note).
 | spec-27 | 275 or agreed method (MAY) | 📄 | Same. |
 | spec-28 | 275 BDS01=B64, CAT02=HL (SHALL) | 📄 | Same. |
 | spec-29 | Split oversized attachments (SHOULD) | 📄 | Same. |
-| spec-30 | Response bundle starts with ClaimResponse (SHALL) | 🛠️ M2 | `$submit` 201 is `[Claim, ClaimResponse]` today. M2: ClaimResponse first + Bundle.identifier/timestamp (response-bundle profile min 1). |
-| spec-31 | Unique resources in response (SHALL) | ✅ | Each resource emitted once. |
+| spec-30 | Response bundle starts with ClaimResponse (SHALL) | ✅ | `$submit`/ClaimUpdate answer with the PAS response bundle (`lib/pas.js pasResponseBundle`): ClaimResponse first under `urn:uuid:<its id>`, `Bundle.identifier` (urn:uuid) + `timestamp`, profile-pas-response-bundle. |
+| spec-31 | Unique resources in response (SHALL) | ✅ | Each resource emitted once (BFS echo dedupes by Type/id). |
 | spec-32 | One instance per information, response (SHOULD) | ➖ | Client-side. |
-| spec-33 | Echo fullUrls/ids of request resources (SHALL) | 🔧 M2 | M2: echoed Claim keeps the request fullUrl; ClaimResponse is new; stored-id transformation documented. |
-| spec-34 | Items echo item.sequence (SHALL) | ✅ | `lib/pas.js` keys on sequence. |
+| spec-33 | Echo fullUrls/ids of request resources (SHALL) | ✅ | Echoed resources keep the request fullUrl and identifier; the ClaimResponse is new (`urn:uuid:<its id>` + rfc:3986 identifier). Canonicalized identity references echo under Type/id (store ids) — documented transformation. |
+| spec-34 | Items echo item.sequence (SHALL) | ✅ | R4's `ClaimResponse.item.itemSequence` mirrors `Claim.item.sequence`; adjudication keys on it. |
 | spec-35 | 4XX → single OperationOutcome (SHALL) | ✅ | `fhir/middleware/90-errors.js`. |
-| spec-36 | Modified items → A6 'Modified' adjudication (SHALL) | 🛠️ M2 | M2: `$review` per-item `modify` decision → reviewAction 'modified'. |
-| spec-37 | Authorized details in ClaimResponse.addItem (SHALL) | 🛠️ M2 | M2: addItem with itemSequence + authorized detail. |
+| spec-36 | Modified items → A6 'Modified' adjudication (SHALL) | ✅ | `$review` per-item `modify` → X12 306 A6 in the nested reviewAction extension; `approvedUnits` only valid with `modify` (partial-quantity approval IS the modify case). Decisions map: approve→A1, deny→A3, pended→A4, cancel→C. |
+| spec-37 | Authorized details in ClaimResponse.addItem (SHALL) | ✅ | modify produces `addItem` linked by itemSequence: productOrService copied from the requested item, quantity + itemAuthorizedDetail extension, adjudicated A1 under the same authorization number; re-decisions replace it. |
 | spec-38 | Predictable error handling (SHOULD) | ✅ | 4XX OperationOutcome convention. |
-| spec-39 | 2XX/4XX+OO; 5XX **no** OperationOutcome (SHALL) | 🛠️ M2 | 5XX returns an OperationOutcome today. M2: 5XX → empty body; AGENTS.md updated. |
+| spec-39 | 2XX/4XX+OO; 5XX **no** OperationOutcome (SHALL) | ✅ | FHIR surface 5XX → EMPTY body (no OperationOutcome), detail logged server-side; 4XX unchanged; non-FHIR surfaces (IdP/demo) keep JSON bodies. AGENTS.md updated. |
 | spec-40 | OO may carry non-fatal issues (SHOULD) | ➖ | Client-side. |
 | spec-41 | Tech-staff errors not returned to provider (NOTE) | ➖ | Note. |
 | spec-42 | No repetitive inquiries (SHOULD, client) | ➖ | Server rate-limits globally. |
@@ -149,7 +149,7 @@ out of example scope) · ➖ not applicable (client-side rule or note).
 
 ## Summary counts
 
-- spec: 73 rules — ✅ 30 · 🔧 7 · 🛠️ 8 · 📄 12 · ➖ 16 (spec-65 counts as ✅+📄;
+- spec: 73 rules — ✅ 35 · 🔧 6 · 🛠️ 4 · 📄 12 · ➖ 16 (spec-65 counts as ✅+📄;
   counts approximate; the table above is authoritative per row).
 - conf: 16 rules — ✅ 10 · 🔧 0 · 🛠️ 1 · 📄 1 · ➖ 4.
 - ainfo: 7 rules — 🛠️ 5 · 🔧 2 · 📄 1.
@@ -157,7 +157,7 @@ out of example scope) · ➖ not applicable (client-side rule or note).
 ## Milestone map (what each milestone closes)
 
 - **M1 — input conformance:** ✅ DONE — spec-12/13/14/18/20/23/25/65/69/70(shape)/72, conf-11/12.
-- **M2 — response & error shape:** spec-30/33/36/37/39.
+- **M2 — response & error shape:** ✅ DONE — spec-30/31/33/34/36/37/39.
 - **M3 — subscriptions:** spec-54/55/57/58/59/61/62.
 - **M4 — FAM:** ainfo-2..7 (+ CommunicationRequest mapping documented).
 - **M5 — inquiry & update composition:** spec-43/44/47/48/50/53/68/70(composition), conf-14.

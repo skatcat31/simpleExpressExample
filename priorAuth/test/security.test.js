@@ -42,6 +42,10 @@ function mockRes() {
       this.body = value;
       return this;
     },
+    end() {
+      this.ended = true;
+      return this;
+    },
     setHeader() {},
   };
 }
@@ -210,16 +214,16 @@ test('audit log: tampering breaks the hash chain', async () => {
   }
 });
 
-test('FHIR error handler: generic 500s, expressions, headersSent passthrough', async () => {
+test('FHIR error handler: empty-body 5XX (§spec-39), expressions, headersSent passthrough', async () => {
   const { default: handler } = await import('../fhir/middleware/90-errors.js');
 
+  // §spec-39: 5XX carries NO OperationOutcome — empty body, status only.
   const res = mockRes();
   handler.middleware({ status: 500, message: 'db connection exploded' }, { path: '/fhir/R4/Claim' }, res, () => {});
   assert.equal(res.statusCode, 500);
-  assert.equal(res.contentType, 'application/fhir+json');
-  assert.equal(res.body.resourceType, 'OperationOutcome');
-  assert.equal(res.body.issue[0].diagnostics, 'Internal Server Error');
-  assert.ok(!JSON.stringify(res.body).includes('db connection exploded'));
+  assert.equal(res.ended, true);
+  assert.equal(res.body, null);
+  assert.equal(res.contentType, null);
 
   const withExpression = mockRes();
   handler.middleware(

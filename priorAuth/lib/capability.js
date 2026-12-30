@@ -70,17 +70,20 @@ export function buildCapabilityStatement() {
               ),
               operation(
                 'inquiry',
-                'Right-to-know inquiry about one or more claims. Entitled claims are returned as ' +
-                  'Claim + ClaimResponse + the claim\'s persisted attachments.',
+                'Right-to-know inquiry about one or more claims. Entitled claims are returned ' +
+                  'in an inquiry response bundle: ClaimResponse first, then each Claim echoed ' +
+                  'under its request fullUrl, then the claim\'s persisted attachments.',
               ),
               operation(
                 'review',
                 'EXAMPLE-SPECIFIC (not part of Da Vinci PAS): payer staff decide items. ' +
                   'The IG treats the payer backend as a black box; this operation stands in for it. ' +
-                  'Per-item decisions accept optional approvedUnits (integer >= 0, landing as ' +
-                  'ClaimResponse.item.detail.quantity) and reason (CodeableConcept, landing as ' +
-                  'adjudication.reason); a whole-claim decision accepts a shared reason. ' +
-                  'Decisions without reasons stay valid.',
+                  'Decisions are approve | deny | pended | modify (X12 278 review action codes ' +
+                  'A1/A3/A4/A6 per PAS §spec-36). Per-item decisions accept an optional reason ' +
+                  '(CodeableConcept, landing as adjudication.reason); a "modify" decision also ' +
+                  'accepts approvedUnits (integer >= 0) and returns the authorized detail as a ' +
+                  'ClaimResponse.addItem with the itemAuthorizedDetail extension (§spec-37). ' +
+                  'A whole-claim decision accepts a shared reason. Decisions without extras stay valid.',
               ),
             ],
           },

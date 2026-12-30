@@ -175,8 +175,11 @@ What gets verified (any failure → `400` OperationOutcome with `diagnostics`):
 - the service code is a product of the resolved plan;
 - the submitting office participates in the resolved plan.
 
-New submissions answer `201` with a `Bundle` (type `collection`) containing the
-stored `Claim` and a pended `ClaimResponse`.
+New submissions answer `201` with the PAS **response bundle**: the pended
+`ClaimResponse` first (under `urn:uuid:<its id>`, with a `Bundle.identifier`
+and `timestamp`), then the stored `Claim` echoed under the fullUrl its request
+entry used, then every resource the response and the Claim reference — each
+keeping the fullUrl and identifier it had in the request (§spec-30/33).
 
 ### 3. Reviewer decides
 
@@ -193,15 +196,22 @@ curl -s -X POST "http://localhost:3000/fhir/R4/Claim/$CLAIM_ID/\$review" \
   -d '{"decision":"approve","note":"Meets medical policy"}'
 ```
 
-`decision` is one of `approve`/`deny`/`pended` (whole claim), or `items` with
-per-item `decision` values (`{ "items": [{ "sequence": 1, "decision": "deny" }] }`).
+`decision` is one of `approve`/`deny`/`pended`/`modify` (whole claim), or
+`items` with per-item `decision` values
+(`{ "items": [{ "sequence": 1, "decision": "deny" }] }`).
 Both may be combined; on overlapping items the whole-claim decision wins.
-Optional enrichment: per-item `approvedUnits` (integer ≥ 0) lands as
-`ClaimResponse.item.detail.quantity`, per-item `reason` (CodeableConcept) lands
-as `adjudication.reason`, and a whole-claim `decision` accepts a shared
-`reason`. Plain decisions without reasons stay valid. Decisions land as
-per-item adjudications carrying the PAS `reviewAction` extension and bump the
-`ClaimResponse` version.
+Optional enrichment: per-item `approvedUnits` (integer ≥ 0) is only valid with
+`modify` — a partial-quantity approval *is* the modify case (§spec-36) — and
+lands as a `ClaimResponse.addItem` linked by itemSequence (with the authorized
+detail in the `itemAuthorizedDetail` extension); per-item `reason`
+(CodeableConcept) lands as `adjudication.reason`, and a whole-claim `decision`
+accepts a shared `reason`. Plain decisions without reasons stay valid.
+Decisions land as per-item adjudications carrying the PAS `reviewAction`
+extension with the X12 306 code (`approve`→A1 'Certified in total',
+`deny`→A3 'Not Certified', `pended`→A4 'Pending', `modify`→A6 'Modified';
+ClaimUpdate cancels land as C 'Cancelled'); certified decisions (A1/A6) also
+carry a stable authorization number. Decisions bump the `ClaimResponse`
+version.
 
 ### 4. Inquire
 
@@ -217,8 +227,9 @@ curl -s -X POST http://localhost:3000/fhir/R4/Claim/$inquiry \
 
 Each entry is answered or answered-with a suppressed `OperationOutcome` warning
 entry (entitlement failures never leak why). The response bundle carries the
-stored `Claim`, its `ClaimResponse`, and any attachments persisted at submit
-time (see the deviations note).
+`ClaimResponse` first, then the entitled `Claim`s echoed under their request
+fullUrls, then any attachments persisted at submit time (see the deviations
+note).
 
 ### 5. Update (ClaimUpdate transaction)
 
@@ -332,8 +343,10 @@ UUID ids.
   it; read it again and retry).
 - `429` — rate limited, with `Retry-After`.
 
-The FHIR surface always answers with `OperationOutcome`; every other route with
-plain JSON.
+On the FHIR surface, `4XX` errors answer with `OperationOutcome` and `5XX`
+answers with an **empty body** — PAS §spec-39: a 5XX is a temporary transaction
+failure (service unavailable/timeout; resubmission may succeed) and the IG
+forbids an OperationOutcome there. Every other route answers with plain JSON.
 
 ## Security model
 
@@ -442,8 +455,10 @@ PA_ENC_KEY=<old> PA_NEW_KEY=<new> DATA_DIR=... npm run rotate-key [-- --dry-run]
   operation (payer backends are black boxes). This example adds
   `POST /Claim/{id}/$review`, declared as an extension in the CapabilityStatement.
   Its enrichment fields are example-specific too, but map onto standard R4
-  elements: `approvedUnits` → `ClaimResponse.item.detail.quantity`,
-  `reason` → `adjudication.reason`.
+  elements: `approvedUnits` → `ClaimResponse.addItem.quantity` +
+  `itemAuthorizedDetail` (the modify case, §spec-36/37),
+  `reason` → `adjudication.reason`. Decision codes map onto X12 306
+  (A1/A3/A4/A6/C) in the nested `reviewAction` extension.
 - **Office-level updates/cancels.** Any practitioner at the submitting office
   may update or cancel its claims (bound to the claim's member/payer, audited
   as the actual actor). This follows the X12 278 trading-partner model — the

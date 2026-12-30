@@ -123,9 +123,19 @@ test('related form: Claim/{id} targets the stored claim (relationship codes perm
   const { claim: updated, response } = submitParts(res.json);
   assert.equal(updated.id, claimId);
   assert.equal(updated.item[0].productOrService.coding[0].code, '70553');
-  // The changed item re-pends exactly as in the Claim.id form.
+  // The changed item re-pends exactly as in the Claim.id form (§spec-36:
+  // the X12 306 code lives in the nested reviewAction extension).
   const review = response.item[0].adjudication[0].extension[0];
-  assert.equal(review.extension[0].valueCode, 'pended');
+  assert.equal(
+    review.url,
+    'http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-reviewAction',
+  );
+  const codeExt = review.extension.find(
+    (child) =>
+      child.url ===
+      'http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-reviewActionCode',
+  );
+  assert.equal(codeExt.valueCodeableConcept.coding[0].code, 'A4');
 });
 
 test('related form: a urn:uuid naming the bundle Claim entry agrees with Claim.id', async () => {

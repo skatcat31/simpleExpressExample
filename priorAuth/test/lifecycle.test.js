@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { EXTENSION_REVIEW_ACTION } from '../lib/fhir.js';
+import { EXTENSION_REVIEW_ACTION, EXTENSION_REVIEW_ACTION_CODE } from '../lib/fhir.js';
 import {
   buildInquiryBundle,
   buildSubmitBundle,
@@ -34,11 +34,13 @@ let alvarezClaim;
 let omarClaim;
 
 function reviewCodeOf(response, sequence) {
-  const item = (response.item ?? []).find((candidate) => candidate.sequence === sequence);
+  const item = (response.item ?? []).find((candidate) => candidate.itemSequence === sequence);
   const ext = (item?.adjudication ?? [])[0]?.extension?.find(
     (candidate) => candidate.url === EXTENSION_REVIEW_ACTION,
   );
-  return ext?.extension?.find((child) => child.url === 'code')?.valueCode;
+  // §spec-36: the X12 306 code lives in the nested reviewActionCode.
+  const codeExt = ext?.extension?.find((child) => child.url === EXTENSION_REVIEW_ACTION_CODE);
+  return codeExt?.valueCodeableConcept?.coding?.[0]?.code;
 }
 
 // Attach an update extension to every item of a submit bundle.
@@ -68,7 +70,7 @@ before(async () => {
   pendedResponse = parts.response;
   responseId = parts.response.id;
   assert.equal(claim.use, 'preauthorization');
-  assert.equal(reviewCodeOf(parts.response, 1), 'pended');
+  assert.equal(reviewCodeOf(parts.response, 1), 'A4');
 
   // 2. Reviewer approves with a note.
   const approved = await request(env.baseUrl, `/fhir/R4/Claim/${claim.id}/$review`, {
@@ -77,7 +79,7 @@ before(async () => {
     body: { decision: 'approve', note: 'Approved per medical policy MP-12.' },
   });
   assert.equal(approved.status, 200);
-  assert.equal(reviewCodeOf(approved.json, 1), 'approved');
+  assert.equal(reviewCodeOf(approved.json, 1), 'A1');
   assert.equal(approved.json.disposition, 'Approved per medical policy MP-12.');
   assert.equal(approved.json.meta.versionId, '2');
 
@@ -118,7 +120,7 @@ before(async () => {
     body: { decision: 'deny', note: 'Not medically necessary per policy PA-77.' },
   });
   assert.equal(denied.status, 200);
-  assert.equal(reviewCodeOf(denied.json, 1), 'denied');
+  assert.equal(reviewCodeOf(denied.json, 1), 'A3');
 });
 
 after(async () => {
@@ -134,7 +136,7 @@ test('$submit returns a collection bundle with a pended ClaimResponse', () => {
   assert.equal(pendedResponse.outcome, 'complete'); // processing outcome, not the decision
   assert.equal(pendedResponse.request.reference, `Claim/${claim.id}`);
   assert.equal(pendedResponse.meta.versionId, '1');
-  assert.equal(reviewCodeOf(pendedResponse, 1), 'pended');
+  assert.equal(reviewCodeOf(pendedResponse, 1), 'A4');
 });
 
 test('members and entitled parties can read the claim and response', async () => {
@@ -173,8 +175,11 @@ test('ClaimUpdate with infoChanged modifies the item and re-pends it', async () 
   const { claim: updated, response } = submitParts(res.json);
   assert.equal(updated.id, claim.id);
   assert.equal(updated.item[0].productOrService.coding[0].code, '70553');
-  assert.equal(reviewCodeOf(response, 1), 'pended');
-  assert.equal(response.item[0].detail.productOrService.coding[0].code, '70553');
+  assert.equal(reviewCodeOf(response, 1), 'A4');
+  // R4 shape: the re-pended requested item stays adjudication-only — the
+  // changed service lives on the stored Claim (asserted above); authorized
+  // detail would travel on addItem after a $review modify decision.
+  assert.equal(response.item[0].detail, undefined);
 });
 
 test('ClaimUpdate with infoCancelled cancels a single item', async () => {
@@ -208,8 +213,8 @@ test('ClaimUpdate with infoCancelled cancels a single item', async () => {
   });
   assert.equal(cancelled.status, 200);
   const { response: updatedResponse } = submitParts(cancelled.json);
-  assert.equal(reviewCodeOf(updatedResponse, 2), 'cancelled');
-  assert.equal(reviewCodeOf(updatedResponse, 1), 'pended');
+  assert.equal(reviewCodeOf(updatedResponse, 2), 'C');
+  assert.equal(reviewCodeOf(updatedResponse, 1), 'A4');
 
   // Cancelled items cannot be reviewed; the other item can.
   const reviewCancelled = await request(env.baseUrl, `/fhir/R4/Claim/${twoItem.id}/$review`, {
@@ -224,7 +229,7 @@ test('ClaimUpdate with infoCancelled cancels a single item', async () => {
     body: { items: [{ sequence: 1, decision: 'approve' }] },
   });
   assert.equal(reviewRemaining.status, 200);
-  assert.equal(reviewCodeOf(reviewRemaining.json, 1), 'approved');
+  assert.equal(reviewCodeOf(reviewRemaining.json, 1), 'A1');
 });
 
 test('ClaimUpdate with certificationType=3 cancels the whole request', async () => {
@@ -240,7 +245,7 @@ test('ClaimUpdate with certificationType=3 cancels the whole request', async () 
   assert.equal(res.status, 200);
   const { response } = submitParts(res.json);
   assert.equal(response.status, 'cancelled');
-  assert.equal(reviewCodeOf(response, 1), 'cancelled');
+  assert.equal(reviewCodeOf(response, 1), 'C');
 
   // Neither review nor further updates are possible.
   const reviewed = await request(env.baseUrl, `/fhir/R4/Claim/${claim.id}/$review`, {

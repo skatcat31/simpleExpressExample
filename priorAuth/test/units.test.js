@@ -60,6 +60,10 @@ function mockRes() {
       this.body = value;
       return this;
     },
+    end() {
+      this.ended = true;
+      return this;
+    },
     setHeader(name, value) {
       this.headers[name] = value;
     },
@@ -134,9 +138,48 @@ test('fhir.js: mapReferences rewrites Reference strings deep inside a resource',
 });
 
 test('fhir.js: extension builders and accessors', () => {
+  // §spec-36: reviewAction wraps the X12 306 reviewActionCode extension;
+  // certified decisions may also carry an authorization number.
   const review = fhir.reviewActionExtension('approved');
   assert.equal(review.url, fhir.EXTENSION_REVIEW_ACTION);
-  assert.deepEqual(review.extension, [{ url: 'code', valueCode: 'approved' }]);
+  assert.deepEqual(review.extension, [
+    {
+      url: fhir.EXTENSION_REVIEW_ACTION_CODE,
+      valueCodeableConcept: {
+        coding: [
+          {
+            system: 'https://codesystem.x12.org/005010/306',
+            code: 'A1',
+            display: 'Certified in total',
+          },
+        ],
+      },
+    },
+  ]);
+  // Non-certified decisions never carry a number, with or without one given.
+  assert.deepEqual(
+    fhir.reviewActionExtension('denied', { number: 'AUTH-1' }),
+    fhir.reviewActionExtension('denied'),
+  );
+  // Certified decisions do: the number sub-extension comes first.
+  const certified = fhir.reviewActionExtension('modify', { number: 'AUTH-9' });
+  assert.deepEqual(certified.extension[0], { url: 'number', valueString: 'AUTH-9' });
+  assert.throws(() => fhir.reviewActionExtension('nonsense'), /Unknown review decision/);
+
+  // §spec-37: the itemAuthorizedDetail builder only emits present fields.
+  assert.deepEqual(fhir.itemAuthorizedDetailExtension(), {
+    url: fhir.EXTENSION_ITEM_AUTHORIZED_DETAIL,
+    extension: [],
+  });
+  const authorizedDetail = fhir.itemAuthorizedDetailExtension({
+    productOrService: { coding: [{ code: '93458' }] },
+    quantity: 2,
+  });
+  assert.deepEqual(authorizedDetail.extension, [
+    { url: 'productOrServiceCode', valueCodeableConcept: { coding: [{ code: '93458' }] } },
+    { url: 'quantity', valueQuantity: { value: 2, unit: 'Units' } },
+  ]);
+
   assert.deepEqual(fhir.infoChangedExtension(), {
     url: fhir.EXTENSION_INFO_CHANGED,
     valueCode: 'changed',
@@ -178,7 +221,7 @@ test('fhir.js: extension builders and accessors', () => {
   assert.equal(fhir.getExtension({ extension: [review] }, fhir.EXTENSION_REVIEW_ACTION), review);
   assert.equal(fhir.getExtension({}, fhir.EXTENSION_REVIEW_ACTION), undefined);
 
-  assert.equal(fhir.reviewActionCode({ extension: [review] }), 'approved');
+  assert.equal(fhir.reviewActionCode({ extension: [review] }), 'A1');
   assert.equal(
     fhir.reviewActionCode({ extension: [{ url: fhir.EXTENSION_REVIEW_ACTION }] }),
     undefined,
@@ -218,29 +261,70 @@ test('fhir.js: resolveReference handles urn:uuid, Type/id, and junk', () => {
 // --- lib/pas.js -----------------------------------------------------------
 
 test('pas.js: applyItemDecision, bumpVersion, bundles, suppressedOutcome', () => {
-  const response = { item: [{ sequence: 1 }, { sequence: 2 }] };
+  const response = { id: 'resp-12345678', item: [{ itemSequence: 1 }, { itemSequence: 2 }] };
   assert.equal(pas.applyItemDecision(response, 1, 'approved'), true);
-  assert.equal(response.item[0].adjudication[0].extension[0].extension[0].valueCode, 'approved');
+  // §spec-36: the adjudication carries X12 306 A1 plus, for certified
+  // decisions, the stable authorization number.
+  const approvedAction = response.item[0].adjudication[0].extension[0].extension;
+  assert.deepEqual(approvedAction[0], { url: 'number', valueString: 'AUTH-resp-123-1' });
+  assert.equal(approvedAction[1].url, fhir.EXTENSION_REVIEW_ACTION_CODE);
+  assert.equal(approvedAction[1].valueCodeableConcept.coding[0].code, 'A1');
+  // Unknown sequences and empty responses are no-ops.
   assert.equal(pas.applyItemDecision(response, 99, 'approved'), false);
   assert.equal(pas.applyItemDecision({}, 1, 'approved'), false);
 
-  // Extras: reason lands on the adjudication; quantity becomes the detail's
-  // approved quantity (creating the detail when the item has none).
-  const withExtras = { item: [{ sequence: 1 }] };
+  // Extras: reason lands on the adjudication; null reasons are ignored.
+  const withExtras = { id: 'resp-x', item: [{ itemSequence: 1 }] };
   assert.equal(
-    pas.applyItemDecision(withExtras, 1, 'approved', { reason: { text: 'ok' }, quantity: 4 }),
+    pas.applyItemDecision(withExtras, 1, 'approved', { reason: { text: 'ok' } }),
     true,
   );
   assert.deepEqual(withExtras.item[0].adjudication[0].reason, { text: 'ok' });
-  assert.deepEqual(withExtras.item[0].detail, { sequence: 1, quantity: { value: 4 } });
-  // An existing detail keeps its fields; null reasons and invalid quantities
-  // are ignored.
-  const kept = {
-    item: [{ sequence: 1, detail: { sequence: 1, productOrService: { coding: [] } } }],
-  };
-  assert.equal(pas.applyItemDecision(kept, 1, 'denied', { reason: null, quantity: -1 }), true);
+  const kept = { id: 'resp-k', item: [{ itemSequence: 1 }] };
+  assert.equal(pas.applyItemDecision(kept, 1, 'denied', { reason: null }), true);
   assert.equal(kept.item[0].adjudication[0].reason, undefined);
-  assert.deepEqual(kept.item[0].detail, { sequence: 1, productOrService: { coding: [] } });
+  // Non-certified decisions (A3) never carry a number.
+  assert.equal(
+    kept.item[0].adjudication[0].extension[0].extension.some((child) => child.url === 'number'),
+    false,
+  );
+  // Non-modify decisions never create an addItem list.
+  assert.equal(withExtras.addItem, undefined);
+
+  // §spec-36/37: modify keeps the requested item as A6 and returns the
+  // authorized detail as an addItem linked by itemSequence, adjudicated A1
+  // under the SAME authorization number. Re-deciding replaces the addItem.
+  const modifyResponse = { id: 'resp-mod', item: [{ itemSequence: 1 }, { itemSequence: 2 }] };
+  assert.equal(
+    pas.applyItemDecision(
+      modifyResponse,
+      1,
+      'modify',
+      { productOrService: { coding: [{ code: '93458' }] }, quantity: 2 },
+    ),
+    true,
+  );
+  const modified = modifyResponse.item[0].adjudication[0];
+  assert.equal(modified.extension[0].extension[1].valueCodeableConcept.coding[0].code, 'A6');
+  assert.equal(modifyResponse.addItem.length, 1);
+  const addItem = modifyResponse.addItem[0];
+  assert.deepEqual(addItem.itemSequence, [1]);
+  assert.deepEqual(addItem.productOrService, { coding: [{ code: '93458' }] });
+  assert.deepEqual(addItem.quantity, { value: 2, unit: 'Units' });
+  assert.equal(addItem.adjudication[0].extension[0].extension[0].valueString, 'AUTH-resp-mod-1');
+  assert.equal(addItem.extension[0].url, fhir.EXTENSION_ITEM_AUTHORIZED_DETAIL);
+  assert.deepEqual(addItem.extension[0].extension, [
+    { url: 'productOrServiceCode', valueCodeableConcept: { coding: [{ code: '93458' }] } },
+    { url: 'quantity', valueQuantity: { value: 2, unit: 'Units' } },
+  ]);
+  // Re-deciding the same item replaces its addItem (latest decision wins).
+  assert.equal(pas.applyItemDecision(modifyResponse, 1, 'modify', { quantity: 5 }), true);
+  assert.equal(modifyResponse.addItem.length, 1);
+  assert.equal(modifyResponse.addItem[0].quantity.value, 5);
+  // A non-modify decision strips the addItem for that sequence (emptied list
+  // becomes absence, not a persisted empty array).
+  assert.equal(pas.applyItemDecision(modifyResponse, 1, 'approved'), true);
+  assert.equal(modifyResponse.addItem, undefined);
 
   const withoutMeta = {};
   pas.bumpVersion(withoutMeta);
@@ -251,12 +335,56 @@ test('pas.js: applyItemDecision, bumpVersion, bundles, suppressedOutcome', () =>
 
   const claimRecord = {
     id: 'claim-1',
-    resource: { type: {}, patient: { reference: 'Patient/p1' }, item: [{ sequence: 1 }] },
+    resource: {
+      type: {},
+      identifier: [{ system: 'http://example.org/trn', value: 'TRN-1' }],
+      patient: { reference: 'Patient/p1' },
+      item: [{ sequence: 1 }],
+    },
     state: { payerOrgId: 'org-x' },
   };
   const built = pas.buildPendedClaimResponse(claimRecord);
   assert.equal(built.insurer.reference, 'Organization/org-x');
-  assert.equal(built.item[0].detail, undefined); // no productOrService -> no detail
+  // R4 shape: itemSequence + adjudication only (no detail, no productOrService).
+  assert.deepEqual(built.item[0], {
+    itemSequence: 1,
+    adjudication: [
+      {
+        category: {
+          coding: [{ system: pas.ADJUDICATION_SYSTEM, code: 'submitted' }],
+          text: 'Submitted',
+        },
+        extension: [
+          {
+            url: fhir.EXTENSION_REVIEW_ACTION,
+            extension: [
+              {
+                url: fhir.EXTENSION_REVIEW_ACTION_CODE,
+                valueCodeableConcept: {
+                  coding: [
+                    {
+                      system: 'https://codesystem.x12.org/005010/306',
+                      code: 'A4',
+                      display: 'Pending',
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+  // The request TRN is echoed as the ClaimResponse identifier (§spec-30).
+  assert.deepEqual(built.identifier, [{ system: 'http://example.org/trn', value: 'TRN-1' }]);
+  // A claim without identifiers gets no empty identifier list.
+  const noTrn = pas.buildPendedClaimResponse({
+    id: 'c-y',
+    resource: { type: {} },
+    state: { payerOrgId: 'org-z' },
+  });
+  assert.equal(noTrn.identifier, undefined);
   const withInsurer = pas.buildPendedClaimResponse({
     ...claimRecord,
     resource: { ...claimRecord.resource, insurer: { reference: 'Organization/org-y' } },
@@ -273,8 +401,34 @@ test('pas.js: applyItemDecision, bumpVersion, bundles, suppressedOutcome', () =>
   const searched = pas.searchBundle([{ resourceType: 'Claim', id: 'c1' }], 'http://base');
   assert.equal(searched.type, 'searchset');
   assert.equal(searched.entry[0].fullUrl, 'http://base/fhir/R4/Claim/c1');
-  const collected = pas.collectionBundle({ resourceType: 'Claim' }, null);
-  assert.equal(collected.entry.length, 1);
+
+  // Response bundle (§spec-30): ClaimResponse first under urn:uuid:<id>,
+  // identifier + timestamp per profile-pas-response-bundle.
+  const responseBundle = pas.pasResponseBundle({ resourceType: 'ClaimResponse', id: 'cr-1' });
+  assert.equal(responseBundle.type, 'collection');
+  assert.equal(responseBundle.entry.length, 1);
+  assert.equal(responseBundle.entry[0].fullUrl, 'urn:uuid:cr-1');
+  assert.match(responseBundle.identifier.value, /^urn:uuid:/);
+  assert.equal(responseBundle.identifier.system, 'urn:ietf:rfc:3986');
+  assert.ok(!Number.isNaN(Date.parse(responseBundle.timestamp)));
+  assert.deepEqual(responseBundle.meta.profile, [pas.PROFILE_PAS_RESPONSE_BUNDLE]);
+  // Echo entries keep their request fullUrls (§spec-33).
+  const echoed = pas.pasResponseBundle(
+    { resourceType: 'ClaimResponse', id: 'cr-1' },
+    [{ fullUrl: 'urn:uuid:echo-1', resource: { resourceType: 'Patient', id: 'p1' } }],
+  );
+  assert.deepEqual(echoed.entry.map((entry) => entry.fullUrl), ['urn:uuid:cr-1', 'urn:uuid:echo-1']);
+
+  // Inquiry bundle: timestamp + inquiry profile, no identifier (min 0),
+  // entries passed through as built by the route.
+  const inquiry = pas.inquiryResponseBundle([
+    { fullUrl: 'urn:uuid:cr-1', resource: { resourceType: 'ClaimResponse' } },
+  ]);
+  assert.ok(!Number.isNaN(Date.parse(inquiry.timestamp)));
+  assert.equal(inquiry.identifier, undefined);
+  assert.deepEqual(inquiry.meta.profile, [pas.PROFILE_PAS_INQUIRY_RESPONSE_BUNDLE]);
+  assert.equal(inquiry.entry.length, 1);
+
   assert.match(pas.suppressedOutcome(1).issue[0].diagnostics, /1 referenced claim\(s\) was/);
   assert.match(pas.suppressedOutcome(3).issue[0].diagnostics, /3 referenced claim\(s\) were/);
 });
@@ -1067,14 +1221,23 @@ test('main error handler: Request failed, passthrough, production logging, expre
   assert.equal(fhirRes.statusCode, 400);
   assert.equal(fhirRes.body.resourceType, 'OperationOutcome');
   assert.deepEqual(fhirRes.body.issue[0].expression, ['Claim.use']);
+
+  // §spec-39: the main handler's FHIR branch also answers 5XX empty.
+  const fhir5xx = mockRes();
+  mainErrors.middleware({ status: 503 }, { path: '/fhir/R4/Claim' }, fhir5xx, () => {});
+  assert.equal(fhir5xx.statusCode, 503);
+  assert.equal(fhir5xx.ended, true);
+  assert.equal(fhir5xx.body, null);
 });
 
 test('fhir error handler: status fallback, message fallback, production logging', () => {
-  // No usable status -> 500 genericized.
+  // No usable status -> 500; §spec-39: 5XX gets an empty body, not an
+  // OperationOutcome.
   const noStatus = mockRes();
   fhirErrors.middleware(new Error('weird'), { path: '/fhir/R4/Claim' }, noStatus, () => {});
   assert.equal(noStatus.statusCode, 500);
-  assert.equal(noStatus.body.issue[0].diagnostics, 'Internal Server Error');
+  assert.equal(noStatus.ended, true);
+  assert.equal(noStatus.body, null);
 
   // Message fallback and final fallback.
   const withMessage = mockRes();
