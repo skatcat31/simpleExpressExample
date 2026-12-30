@@ -60,8 +60,19 @@ export function buildCapabilityStatement() {
               },
             ],
             operation: [
-              operation('submit', 'Submit a new preauthorization request or a ClaimUpdate (cancel/modify).'),
-              operation('inquiry', 'Right-to-know inquiry about one or more claims.'),
+              operation(
+                'submit',
+                'Submit a new preauthorization request or a ClaimUpdate (cancel/modify). ' +
+                  'Clinical/supporting entries (Condition, DocumentReference, QuestionnaireResponse, ' +
+                  'MedicationRequest, Encounter, Location) are persisted with the claim as attachments ' +
+                  'and returned by $inquiry; identity resources are not copied (the store stays the truth). ' +
+                  'References inside persisted resources are canonicalized to durable Type/id forms.',
+              ),
+              operation(
+                'inquiry',
+                'Right-to-know inquiry about one or more claims. Entitled claims are returned as ' +
+                  'Claim + ClaimResponse + the claim\'s persisted attachments.',
+              ),
               operation(
                 'review',
                 'EXAMPLE-SPECIFIC (not part of Da Vinci PAS): payer staff decide items. ' +

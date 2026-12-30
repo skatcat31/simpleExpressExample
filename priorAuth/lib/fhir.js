@@ -29,6 +29,28 @@ export const ALLOWED_BUNDLE_RESOURCE_TYPES = new Set([
   'Encounter',
 ]);
 
+// Clinical/supporting entries a $submit persists WITH the claim (its
+// `state.attachments`), returned by $inquiry. Identity resources are
+// deliberately absent: the store stays the truth for them, so a submission
+// never copies Patient/Coverage/Organization/Practitioner records into a
+// claim — references to them are canonicalized to store ids instead.
+export const ATTACHMENT_RESOURCE_TYPES = new Set([
+  'DocumentReference',
+  'Condition',
+  'QuestionnaireResponse',
+  'MedicationRequest',
+  'Encounter',
+  'Location',
+]);
+
+export const IDENTITY_RESOURCE_TYPES = new Set([
+  'Patient',
+  'Coverage',
+  'Organization',
+  'Practitioner',
+  'PractitionerRole',
+]);
+
 export function fhirId() {
   return randomUUID(); // valid FHIR id character set
 }
@@ -114,6 +136,29 @@ export function resolveReference(entries, ref) {
   )?.resource;
 }
 
+// Deep-walk a value and rewrite every Reference's reference string through
+// mapRef, in place. Used to canonicalize request-scoped urn:uuid references
+// into durable Type/id references before a resource is persisted; mapRef
+// returning a non-string leaves the reference untouched.
+export function mapReferences(value, mapRef) {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      mapReferences(item, mapRef);
+    }
+  } else if (value !== null && typeof value === 'object') {
+    if (typeof value.reference === 'string') {
+      const mapped = mapRef(value.reference);
+      if (typeof mapped === 'string' && mapped !== '') {
+        value.reference = mapped;
+      }
+    }
+    for (const child of Object.values(value)) {
+      mapReferences(child, mapRef);
+    }
+  }
+  return value;
+}
+
 // Optimistic concurrency (FHIR conditional operations). Reads expose an ETag
 // built from meta.versionId; writes that modify an existing resource accept
 // an optional If-Match header carrying it. A mismatch is a 412.
@@ -148,6 +193,8 @@ export default {
   EXTENSION_INFO_CANCELLED,
   EXTENSION_CERTIFICATION_TYPE,
   ALLOWED_BUNDLE_RESOURCE_TYPES,
+  ATTACHMENT_RESOURCE_TYPES,
+  IDENTITY_RESOURCE_TYPES,
   fhirId,
   isSafeId,
   nowIso,
@@ -161,6 +208,7 @@ export default {
   getExtension,
   reviewActionCode,
   resolveReference,
+  mapReferences,
   etagFor,
   ifMatchMatches,
 };

@@ -16,14 +16,17 @@ import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import { publicBaseUrl } from '../../lib/config.js';
 import {
+  ATTACHMENT_RESOURCE_TYPES,
   EXTENSION_CERTIFICATION_TYPE,
   EXTENSION_INFO_CANCELLED,
   EXTENSION_INFO_CHANGED,
   etagFor,
+  fhirId,
   getExtension,
   hasExtension,
   ifMatchMatches,
   isSafeId,
+  mapReferences,
   meta,
   nowIso,
   resolveReference,
@@ -335,6 +338,69 @@ function crossCheckCoverage(claim, entries) {
   }
 }
 
+// Canonicalize request-scoped references before persistence. urn:uuid
+// fullUrls exist only for the duration of the request, so everything
+// mappable is rewritten to a durable Type/id form:
+//   - clinical/supporting entries (the attachments persisted with the claim)
+//     are stamped with a server-generated id, shared by every reference to
+//     them within this submission;
+//   - identity entries resolve to their store records (the store is the
+//     truth): Patient via member identifier, Organization via the org
+//     registry, Practitioner via id/NPI, Coverage via the store's
+//     coverage-{memberId} convention.
+// References that cannot be mapped (urns without an entry, PractitionerRole,
+// unresolvable identifiers) are left as-is — documented example behavior.
+async function buildCanonicalReferences(entries, claim, context) {
+  const canonical = new Map();
+  const patientResource = resolveReference(entries, claim.patient?.reference);
+
+  for (const entry of entries) {
+    const resource = entry.resource;
+    const key = entry.fullUrl.toLowerCase();
+    if (ATTACHMENT_RESOURCE_TYPES.has(resource.resourceType)) {
+      // Stamp a generated id when the client did not provide one, so
+      // references can address the attachment durably. A client-provided id
+      // is kept: Type/id references inside the bundle already name it.
+      if (resource.id === undefined) {
+        resource.id = fhirId();
+      }
+      canonical.set(key, `${resource.resourceType}/${resource.id}`);
+      continue;
+    }
+    let mapped;
+    if (resource.resourceType === 'Patient') {
+      const member = await findPatientMember(resource);
+      if (member) {
+        mapped = `Patient/${member.id}`;
+      }
+    } else if (resource.resourceType === 'Organization') {
+      if (typeof resource.id === 'string') {
+        const org = await identity.getOrganization(resource.id);
+        if (org) {
+          mapped = `Organization/${org.id}`;
+        }
+      }
+    } else if (resource.resourceType === 'Practitioner') {
+      if (typeof resource.id === 'string') {
+        const practitioner = await resolvePractitionerResource(resource);
+        if (practitioner) {
+          mapped = `Practitioner/${practitioner.id}`;
+        }
+      }
+    } else if (
+      resource.resourceType === 'Coverage' &&
+      patientResource &&
+      resolveReference(entries, resource.beneficiary?.reference) === patientResource
+    ) {
+      mapped = `Coverage/coverage-${context.member.id}`;
+    }
+    if (mapped !== undefined) {
+      canonical.set(key, mapped);
+    }
+  }
+  return canonical;
+}
+
 async function handleSubmit(req, res) {
   const auth = req.auth;
   identity.requireScope(auth, 'pa.submit');
@@ -349,6 +415,16 @@ async function handleSubmit(req, res) {
 
   const context = await resolveClaimContext(auth, claim, entries);
   crossCheckCoverage(claim, entries);
+
+  // Canonicalize request-scoped references before persistence, then collect
+  // the clinical/supporting entries as claim attachments. Identity resources
+  // are NOT copied — the store stays the truth (see buildCanonicalReferences).
+  const canonical = await buildCanonicalReferences(entries, claim, context);
+  const rewrite = (ref) => canonical.get(ref.toLowerCase()) ?? ref;
+  mapReferences(claim, rewrite);
+  const attachments = entries
+    .filter((entry) => ATTACHMENT_RESOURCE_TYPES.has(entry.resource.resourceType))
+    .map((entry) => mapReferences(entry.resource, rewrite));
 
   claim.id = randomUUID();
   // The server owns meta: every stored resource is version-stamped at
@@ -368,6 +444,7 @@ async function handleSubmit(req, res) {
       serviceDates: context.serviceDates,
       decisions: Object.fromEntries(claim.item.map((item) => [item.sequence, REVIEW_PENDED])),
       cancelledItems: [],
+      attachments,
       createdAt: nowIso(),
       updatedAt: nowIso(),
     },
@@ -592,6 +669,8 @@ async function handleUpdate(req, res, auth, claim, entries) {
 // caller is entitled (member: own patient; provider: own office; payer
 // reviewer: own payer org). Everything else is suppressed — the response
 // carries an OperationOutcome warning instead (PAS §spec-49/50 spirit).
+// Entitled claims come back as Claim + ClaimResponse + the claim's persisted
+// attachments (clinical/supporting entries submitted with the claim).
 async function handleInquiry(req, res) {
   const auth = req.auth;
   identity.requireScope(auth, 'pa.inquire');
@@ -614,6 +693,9 @@ async function handleInquiry(req, res) {
     const response = await store.get('claimResponses', record.state.responseId);
     if (response) {
       resources.push(response.resource);
+    }
+    for (const attachment of record.state.attachments ?? []) {
+      resources.push(attachment);
     }
   }
   if (suppressed > 0) {

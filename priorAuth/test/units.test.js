@@ -107,6 +107,32 @@ test('fhir.js: etag and If-Match helpers', () => {
   assert.equal(fhir.ifMatchMatches('W/"2"', {}), false);
 });
 
+test('fhir.js: mapReferences rewrites Reference strings deep inside a resource', () => {
+  const condition = {
+    resourceType: 'Condition',
+    subject: { reference: 'urn:uuid:abc', display: 'Alice' },
+    context: [{ reference: 'urn:uuid:def' }, { reference: 'keep-me' }],
+    nested: { list: [{ deeper: { reference: 'urn:uuid:abc' } }] },
+  };
+  const mapped = fhir.mapReferences(condition, (ref) =>
+    ref === 'urn:uuid:abc' ? 'Patient/member-alice' : undefined,
+  );
+  // In place, and returned for chaining.
+  assert.equal(mapped, condition);
+  assert.equal(condition.subject.reference, 'Patient/member-alice');
+  assert.equal(condition.subject.display, 'Alice');
+  // Non-matching references and unmappable mapper results are left alone.
+  assert.equal(condition.context[0].reference, 'urn:uuid:def');
+  assert.equal(condition.context[1].reference, 'keep-me');
+  assert.equal(condition.nested.list[0].deeper.reference, 'Patient/member-alice');
+  // An empty-string mapping never clobbers a reference.
+  fhir.mapReferences(condition, () => '');
+  assert.equal(condition.subject.reference, 'Patient/member-alice');
+  // Top-level arrays and primitives are walked without error.
+  const list = fhir.mapReferences([{ reference: 'a' }, 7, null], (ref) => ref.toUpperCase());
+  assert.deepEqual(list, [{ reference: 'A' }, 7, null]);
+});
+
 test('fhir.js: extension builders and accessors', () => {
   const review = fhir.reviewActionExtension('approved');
   assert.equal(review.url, fhir.EXTENSION_REVIEW_ACTION);

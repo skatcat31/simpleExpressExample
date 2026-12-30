@@ -105,7 +105,7 @@ export async function demoTokens(baseUrl) {
 
 export const MEMBER_ID_SYSTEM = 'http://example.org/fhir/member-id';
 
-const UUIDS = {
+export const UUIDS = {
   patient: 'urn:uuid:11111111-1111-4111-8111-111111111111',
   insurer: 'urn:uuid:22222222-2222-4222-8222-222222222222',
   practitioner: 'urn:uuid:33333333-3333-4333-8333-333333333333',
