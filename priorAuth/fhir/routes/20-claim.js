@@ -404,11 +404,14 @@ async function buildCanonicalReferences(entries, claim, context) {
 async function handleSubmit(req, res) {
   const auth = req.auth;
   identity.requireScope(auth, 'pa.submit');
-  const { claim, entries, isUpdate } = validateSubmitBundle(req.body);
+  const { claim, entries, isUpdate, targetId } = validateSubmitBundle(req.body);
 
   // Updates are validated against the STORED claim, never against the
-  // context the bundle asserts (see handleUpdate's binding).
+  // context the bundle asserts (see handleUpdate's binding). The resolved
+  // target (Claim.id form or Claim.related form) is bound onto the claim so
+  // the update flow below is targeting-form-agnostic.
   if (isUpdate) {
+    claim.id = targetId;
     await handleUpdate(req, res, auth, claim, entries);
     return;
   }

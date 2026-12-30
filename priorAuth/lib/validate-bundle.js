@@ -11,9 +11,9 @@
 //   - item sequences unique; supportingInfo sequences unique;
 //   - every Reference inside the Claim resolves within the bundle (by
 //     fullUrl or ResourceType/id);
-//   - ClaimUpdate flows (Claim.id present) must carry at least one update
-//     extension: certificationType=3 (cancel request), infoCancelled, or
-//     infoChanged.
+//   - ClaimUpdate flows (Claim.id present, or a Claim.related entry naming
+//     the target claim) must carry at least one update extension:
+//     certificationType=3 (cancel request), infoCancelled, or infoChanged.
 
 import { HttpError } from './errors.js';
 import {
@@ -201,7 +201,60 @@ function resolveInBundle(entries, reference) {
   )?.resource;
 }
 
-// Validate a $submit bundle. Returns {claim, entries, isUpdate}.
+// Parse Claim.related entries down to update targets (the IG's ClaimUpdate
+// pattern). A related entry is an update-targeting signal when its claim
+// reference is `Claim/{id}` (naming a stored claim directly — the target need
+// not be carried in the bundle) or a urn:uuid resolving to a Claim entry in
+// the bundle. R4 allows Claim.related to point at other resource types
+// (Coverage and friends); those are accepted and ignored — they are not
+// targeting signals. Relationship codes are permissive and not validated.
+// Returns the list of target ids named by the related entries.
+function parseRelatedTargets(claim, entries) {
+  if (claim.related === undefined) {
+    return [];
+  }
+  if (!Array.isArray(claim.related)) {
+    bad('Claim.related must be an array', 'Claim.related');
+  }
+  const targets = [];
+  claim.related.forEach((entry, index) => {
+    const expression = `Claim.related[${index}].claim`;
+    if (
+      !isPlainObject(entry) ||
+      typeof entry.claim?.reference !== 'string' ||
+      entry.claim.reference === ''
+    ) {
+      bad(`${expression} must be a Reference with a reference string`, expression, 'required');
+    }
+    const reference = entry.claim.reference;
+    if (reference.startsWith('urn:uuid:')) {
+      const target = resolveInBundle(entries, reference);
+      if (!target || target.resourceType !== 'Claim') {
+        bad(`${expression} must reference a Claim within the bundle`, expression, 'invariant');
+      }
+      if (typeof target.id !== 'string' || !ID_RE.test(target.id)) {
+        bad(`The Claim referenced by ${expression} must carry a valid id`, expression);
+      }
+      targets.push(target.id);
+      return;
+    }
+    const match = /^([A-Z][A-Za-z]+)\/([A-Za-z0-9-.]+)$/.exec(reference);
+    if (!match) {
+      bad(
+        `${expression} must be a FHIR reference (Claim/{id}, urn:uuid, or Type/id)`,
+        expression,
+      );
+    }
+    if (match[1] === 'Claim') {
+      targets.push(match[2]);
+    }
+  });
+  return targets;
+}
+
+// Validate a $submit bundle. Returns {claim, entries, isUpdate, targetId}.
+// targetId is the stored claim an update targets (Claim.id form or the
+// Claim.related form); undefined for new submissions.
 export function validateSubmitBundle(body) {
   if (!isPlainObject(body)) {
     bad('Request body must be a JSON object', '$');
@@ -233,18 +286,38 @@ export function validateSubmitBundle(body) {
   const claim = claimEntries[0].resource;
   validateClaim(claim);
 
-  // Every reference inside the Claim must resolve within the bundle.
-  for (const reference of collectReferences(claim)) {
+  // Every reference inside the Claim must resolve within the bundle — except
+  // Claim.related, which names the STORED claim being updated and is parsed
+  // separately below (a Claim/{id} related reference need not be carried in
+  // the bundle itself).
+  const { related: _related, ...claimWithoutRelated } = claim;
+  for (const reference of collectReferences(claimWithoutRelated)) {
     if (!resolveInBundle(entries, reference)) {
       bad(`Reference ${reference} could not be resolved within the bundle`, 'Claim', 'invariant');
     }
   }
 
-  const isUpdate = claim.id !== undefined;
+  // Update targeting (R4 shape): Claim.id — the form this example has always
+  // accepted — OR a Claim.related entry naming the claim (the IG's
+  // ClaimUpdate pattern). Both forms are accepted; when both are present
+  // they must agree, and related entries may name exactly one target.
+  const relatedTargets = parseRelatedTargets(claim, entries);
+  const hasId = claim.id !== undefined;
+  // The id shape itself is enforced by validateEntry for every resource, so
+  // claim.id is either absent or a valid FHIR id at this point.
+  if (hasId && relatedTargets.length > 0 && claim.id !== relatedTargets[0]) {
+    bad(
+      'Claim.id and Claim.related[].claim disagree about which claim to update',
+      'Claim',
+    );
+  }
+  if (new Set(relatedTargets).size > 1) {
+    bad('Claim.related carries conflicting Claim targets; name exactly one', 'Claim.related');
+  }
+
+  const targetId = hasId ? claim.id : relatedTargets[0];
+  const isUpdate = targetId !== undefined;
   if (isUpdate) {
-    if (typeof claim.id !== 'string' || !ID_RE.test(claim.id)) {
-      bad('Claim.id is not a valid FHIR id', 'Claim.id');
-    }
     const cancelsRequest =
       getExtension(claim, EXTENSION_CERTIFICATION_TYPE)?.valueInteger === 3;
     const hasItemUpdate = (claim.item ?? []).some(
@@ -259,7 +332,7 @@ export function validateSubmitBundle(body) {
     }
   }
 
-  return { claim, entries, isUpdate };
+  return { claim, entries, isUpdate, targetId };
 }
 
 // Validate a $inquiry bundle: one or more Claim entries, each with an id.
