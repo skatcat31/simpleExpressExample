@@ -12,7 +12,8 @@
     "test": "node --test",
     "test:coverage": "c8 node --test",
     "verify-data": "node scripts/verify-data.mjs",
-    "rotate-key": "node scripts/rotate-key.mjs"
+    "rotate-key": "node scripts/rotate-key.mjs",
+    "demo": "node scripts/demo.mjs"
   },
   "repository": {
     "url": "git+https://github.com/skatcat31/simpleExpressExample.git",
