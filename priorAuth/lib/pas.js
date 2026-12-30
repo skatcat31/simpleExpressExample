@@ -76,21 +76,34 @@ export function bumpVersion(resource) {
   return resource;
 }
 
-// Apply a per-item review decision to a ClaimResponse.
-export function applyItemDecision(response, sequence, reviewCode) {
+// Apply a per-item review decision to a ClaimResponse. Optional extras:
+// `reason` (a CodeableConcept, validated at the route) lands on the
+// adjudication element; `quantity` (a non-negative integer) becomes the
+// item detail's approved quantity. Callers that pass no extras get the
+// original behavior.
+export function applyItemDecision(response, sequence, reviewCode, extras = {}) {
   const item = (response.item ?? []).find((candidate) => candidate.sequence === sequence);
   if (!item) {
     return false;
   }
-  item.adjudication = [
-    {
-      category: {
-        coding: [{ system: ADJUDICATION_SYSTEM, code: 'submitted' }],
-        text: 'Submitted',
-      },
-      extension: [reviewActionExtension(reviewCode)],
+  const adjudication = {
+    category: {
+      coding: [{ system: ADJUDICATION_SYSTEM, code: 'submitted' }],
+      text: 'Submitted',
     },
-  ];
+    extension: [reviewActionExtension(reviewCode)],
+  };
+  if (extras.reason !== undefined && extras.reason !== null) {
+    adjudication.reason = extras.reason;
+  }
+  item.adjudication = [adjudication];
+  if (Number.isInteger(extras.quantity) && extras.quantity >= 0) {
+    item.detail = {
+      ...(item.detail ?? {}),
+      sequence,
+      quantity: { value: extras.quantity },
+    };
+  }
   return true;
 }
 

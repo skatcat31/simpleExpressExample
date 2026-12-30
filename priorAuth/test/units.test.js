@@ -202,6 +202,24 @@ test('pas.js: applyItemDecision, bumpVersion, bundles, suppressedOutcome', () =>
   assert.equal(pas.applyItemDecision(response, 99, 'approved'), false);
   assert.equal(pas.applyItemDecision({}, 1, 'approved'), false);
 
+  // Extras: reason lands on the adjudication; quantity becomes the detail's
+  // approved quantity (creating the detail when the item has none).
+  const withExtras = { item: [{ sequence: 1 }] };
+  assert.equal(
+    pas.applyItemDecision(withExtras, 1, 'approved', { reason: { text: 'ok' }, quantity: 4 }),
+    true,
+  );
+  assert.deepEqual(withExtras.item[0].adjudication[0].reason, { text: 'ok' });
+  assert.deepEqual(withExtras.item[0].detail, { sequence: 1, quantity: { value: 4 } });
+  // An existing detail keeps its fields; null reasons and invalid quantities
+  // are ignored.
+  const kept = {
+    item: [{ sequence: 1, detail: { sequence: 1, productOrService: { coding: [] } } }],
+  };
+  assert.equal(pas.applyItemDecision(kept, 1, 'denied', { reason: null, quantity: -1 }), true);
+  assert.equal(kept.item[0].adjudication[0].reason, undefined);
+  assert.deepEqual(kept.item[0].detail, { sequence: 1, productOrService: { coding: [] } });
+
   const withoutMeta = {};
   pas.bumpVersion(withoutMeta);
   assert.equal(withoutMeta.meta.versionId, '2');

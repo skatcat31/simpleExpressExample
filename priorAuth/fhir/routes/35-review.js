@@ -30,6 +30,7 @@ const reviewSchema = ajv.compile({
   properties: {
     decision: { enum: ['approve', 'deny', 'pended'] },
     note: { type: 'string', maxLength: 500 },
+    reason: { type: 'object' },
     items: {
       type: 'array',
       minItems: 1,
@@ -39,6 +40,8 @@ const reviewSchema = ajv.compile({
         properties: {
           sequence: { type: 'integer', minimum: 1 },
           decision: { enum: ['approve', 'deny', 'pended'] },
+          approvedUnits: { type: 'integer', minimum: 0 },
+          reason: { type: 'object' },
         },
         additionalProperties: false,
       },
@@ -53,6 +56,26 @@ const DECISION_TO_REVIEW = {
   deny: REVIEW_DENIED,
   pended: REVIEW_PENDED,
 };
+
+// A CodeableConcept is usable when it carries at least one coding with a
+// code, or a non-empty text. The shape rule is semantic, so it is checked
+// here rather than in the ajv schema.
+function isCodeableConcept(value) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  const hasCoding =
+    Array.isArray(value.coding) &&
+    value.coding.length > 0 &&
+    value.coding.every(
+      (coding) =>
+        coding !== null &&
+        typeof coding === 'object' &&
+        typeof coding.code === 'string' &&
+        coding.code !== '',
+    );
+  return hasCoding || (typeof value.text === 'string' && value.text !== '');
+}
 
 const router = Router();
 
@@ -91,7 +114,34 @@ router.post('/:id/$review', async (req, res, next) => {
         { issueCode: 'required' },
       );
     }
-    const { decision, note, items } = req.body;
+    const { decision, note, reason, items } = req.body;
+    // All decision fields are optional extensions of the base flow: a plain
+    // deny/approve without reason stays valid (backward compatible).
+    if (reason !== undefined) {
+      if (decision === undefined) {
+        throw new HttpError(400, 'A whole-claim "reason" requires a whole-claim "decision"', {
+          issueCode: 'invalid',
+        });
+      }
+      if (!isCodeableConcept(reason)) {
+        throw new HttpError(
+          400,
+          '"reason" must be a CodeableConcept with a coding or text',
+          { issueCode: 'invalid' },
+        );
+      }
+    }
+    if (Array.isArray(items)) {
+      for (const item of items) {
+        if (item.reason !== undefined && !isCodeableConcept(item.reason)) {
+          throw new HttpError(
+            400,
+            `Item ${item.sequence} "reason" must be a CodeableConcept with a coding or text`,
+            { issueCode: 'invalid' },
+          );
+        }
+      }
+    }
 
     const responseRecord = await store.get('claimResponses', record.state.responseId);
     if (!responseRecord) {
@@ -113,20 +163,34 @@ router.post('/:id/$review', async (req, res, next) => {
         if (record.state.cancelledItems.includes(item.sequence)) {
           throw new HttpError(400, 'Cancelled items cannot be reviewed');
         }
-        decisionsToApply.push([item.sequence, DECISION_TO_REVIEW[item.decision]]);
+        decisionsToApply.push({
+          sequence: item.sequence,
+          reviewCode: DECISION_TO_REVIEW[item.decision],
+          reason: item.reason,
+          quantity: item.approvedUnits,
+        });
       }
     }
     if (decision !== undefined) {
+      // The whole-claim decision applies last: on overlapping sequences it
+      // wins over per-item decisions (documented merge order).
       for (const sequence of claimSequences) {
         if (!record.state.cancelledItems.includes(sequence)) {
-          decisionsToApply.push([sequence, DECISION_TO_REVIEW[decision]]);
+          decisionsToApply.push({
+            sequence,
+            reviewCode: DECISION_TO_REVIEW[decision],
+            reason,
+          });
         }
       }
     }
 
-    for (const [sequence, reviewCode] of decisionsToApply) {
-      applyItemDecision(responseRecord.resource, sequence, reviewCode);
-      record.state.decisions[sequence] = reviewCode;
+    for (const entry of decisionsToApply) {
+      applyItemDecision(responseRecord.resource, entry.sequence, entry.reviewCode, {
+        reason: entry.reason,
+        quantity: entry.quantity,
+      });
+      record.state.decisions[entry.sequence] = entry.reviewCode;
     }
     if (typeof note === 'string' && note !== '') {
       responseRecord.resource.disposition = note;

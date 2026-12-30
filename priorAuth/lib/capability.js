@@ -76,7 +76,11 @@ export function buildCapabilityStatement() {
               operation(
                 'review',
                 'EXAMPLE-SPECIFIC (not part of Da Vinci PAS): payer staff decide items. ' +
-                  'The IG treats the payer backend as a black box; this operation stands in for it.',
+                  'The IG treats the payer backend as a black box; this operation stands in for it. ' +
+                  'Per-item decisions accept optional approvedUnits (integer >= 0, landing as ' +
+                  'ClaimResponse.item.detail.quantity) and reason (CodeableConcept, landing as ' +
+                  'adjudication.reason); a whole-claim decision accepts a shared reason. ' +
+                  'Decisions without reasons stay valid.',
               ),
             ],
           },
