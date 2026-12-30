@@ -194,10 +194,10 @@ test('audit log: tampering breaks the hash chain', async () => {
     assert.equal(verification.valid, false);
     assert.equal(verification.brokenAt, middle);
 
-    // 2. Drop a middle line: the sequence must go non-contiguous. (Note:
-    //    dropping only the LAST line cannot be detected by a chain that only
-    //    validates links forward — documented limitation; truncation defense
-    //    would need an external anchor.)
+    // 2. Drop a middle line: the sequence must go non-contiguous. (Tail
+    //    truncation — dropping only the LAST line(s) — stays intact for a
+    //    forward-only chain; that case is caught by the encrypted tail
+    //    anchor, see test/audit-anchor.test.js.)
     const shortened = lines.filter((_, index) => index !== middle);
     await writeFile(file, `${shortened.join('\n')}\n`, 'utf8');
     verification = await env.audit.verify();

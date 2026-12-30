@@ -10,7 +10,9 @@
   "scripts": {
     "start": "node index.js",
     "test": "node --test",
-    "test:coverage": "c8 node --test"
+    "test:coverage": "c8 node --test",
+    "verify-data": "node scripts/verify-data.mjs",
+    "rotate-key": "node scripts/rotate-key.mjs"
   },
   "repository": {
     "url": "git+https://github.com/skatcat31/simpleExpressExample.git",

@@ -2,6 +2,7 @@
   "all": true,
   "exclude": [
     "test/**",
+    "scripts/**",
     "coverage/**"
   ],
   "reporter": [

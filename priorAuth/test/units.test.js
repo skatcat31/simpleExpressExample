@@ -830,9 +830,14 @@ test('audit: entry defaults, cross-instance load, verify, and read errors', asyn
   assert.equal(verification.valid, true);
   assert.equal(verification.count, 3);
 
-  // verify() on a missing file is valid-and-empty.
+  // verify() on a missing file is valid-and-empty (no anchor to compare).
   const missing = new AuditLog(path.join(tmpRoot, 'no-such', 'audit.jsonl'));
-  assert.deepEqual(await missing.verify(), { valid: true, count: 0, brokenAt: null });
+  assert.deepEqual(await missing.verify(), {
+    valid: true,
+    count: 0,
+    brokenAt: null,
+    anchor: 'missing',
+  });
 
   // Non-ENOENT read errors (a directory) propagate from both load and verify.
   const directory = new AuditLog(tmpRoot);
