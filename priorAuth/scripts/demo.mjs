@@ -80,6 +80,15 @@ function buildSubmitBundle(options = {}) {
   const claim = {
     resourceType: 'Claim',
     identifier: [{ system: 'urn:trnorg:9012345678', value: `TRN-${randomUUID().slice(0, 8)}` }],
+    // §spec-58: the demo claim carries Riverside's sending-system
+    // identifier (the office's NPI), so the org-identifier subscription
+    // created in step 9 matches it.
+    extension: [
+      {
+        url: `${PAS_EXT}/extension-TransmissionIdentifiers`,
+        extension: [{ url: 'interchangeSenderID', valueString: '1902000001' }],
+      },
+    ],
     status: 'active',
     use: 'preauthorization',
     type: {
@@ -451,11 +460,36 @@ async function main() {
     );
 
     // 9. Subscription + demo webhook receipt (proven via the audit log).
+    // PAS Subscription profile shape: topic criteria, org-identifier
+    // filter (§spec-58), full-resource payload content (§spec-62).
     const subscription = await call('POST', '/fhir/R4/Subscription', {
       token: foster,
       body: {
-        criteria: 'ClaimResponse.patient=Patient/member-alice',
-        endpoint: `${baseUrl}/demo/webhook`,
+        resourceType: 'Subscription',
+        status: 'active',
+        reason: 'Demo: notify Riverside when claim responses change.',
+        criteria: 'http://hl7.org/fhir/us/davinci-pas/SubscriptionTopic/PASSubscriptionTopic',
+        _criteria: {
+          extension: [
+            {
+              url: 'http://hl7.org/fhir/uv/subscriptions-backport/StructureDefinition/backport-filter-criteria',
+              valueString: 'org-identifier=1902000001',
+            },
+          ],
+        },
+        channel: {
+          type: 'rest-hook',
+          endpoint: `${baseUrl}/demo/webhook`,
+          payload: 'application/fhir+json',
+          _payload: {
+            extension: [
+              {
+                url: 'http://hl7.org/fhir/uv/subscriptions-backport/StructureDefinition/backport-payload-content',
+                valueCode: 'full-resource',
+              },
+            ],
+          },
+        },
       },
     });
     // The ClaimUpdate re-pended the claim; approving again notifies the

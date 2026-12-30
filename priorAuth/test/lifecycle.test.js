@@ -372,17 +372,46 @@ test('$inquiry returns entitled claims and suppresses the rest', async () => {
   }
 });
 
-test('subscriptions: SSRF guard, ownership, and rest-hook delivery', async () => {
+test('subscriptions: profile shape, ownership, and org-identifier delivery', async () => {
+  const TOPIC = 'http://hl7.org/fhir/us/davinci-pas/SubscriptionTopic/PASSubscriptionTopic';
+  const FILTER_URL =
+    'http://hl7.org/fhir/uv/subscriptions-backport/StructureDefinition/backport-filter-criteria';
+  const CONTENT_URL =
+    'http://hl7.org/fhir/uv/subscriptions-backport/StructureDefinition/backport-payload-content';
+  // Office organization identifiers (§spec-58 sending system identifiers).
+  const RIVERSIDE = '1902000001'; // foster/alvarez's office (org-riverside)
+  const SUMMIT = '1902000002'; // raman's office (org-summit)
+  const subscriptionBody = (overrides = {}) => ({
+    resourceType: 'Subscription',
+    status: 'active',
+    reason: 'Watch claim responses for my office.',
+    criteria: TOPIC,
+    _criteria: {
+      extension: [{ url: FILTER_URL, valueString: `org-identifier=${RIVERSIDE}` }],
+    },
+    channel: {
+      type: 'rest-hook',
+      endpoint: `${env.baseUrl}/demo/webhook`,
+      payload: 'application/fhir+json',
+      _payload: {
+        extension: [{ url: CONTENT_URL, valueCode: 'full-resource' }],
+      },
+    },
+    ...overrides,
+  });
+
   // SSRF guard: only this server's own origin.
   for (const endpoint of [
     'http://evil.example.com/hook',
     'not-a-url',
     'file:///etc/passwd',
   ]) {
+    const body = subscriptionBody();
+    body.channel.endpoint = endpoint;
     const res = await request(env.baseUrl, '/fhir/R4/Subscription', {
       token: tokens.foster,
       method: 'POST',
-      body: { criteria: 'ClaimResponse', endpoint },
+      body,
     });
     assert.equal(res.status, 400);
   }
@@ -391,38 +420,123 @@ test('subscriptions: SSRF guard, ownership, and rest-hook delivery', async () =>
   const member = await request(env.baseUrl, '/fhir/R4/Subscription', {
     token: tokens.alice,
     method: 'POST',
-    body: { criteria: 'ClaimResponse', endpoint: `${env.baseUrl}/demo/webhook` },
+    body: subscriptionBody(),
   });
   assert.equal(member.status, 403);
 
-  // Two subscriptions: one matching alice's claims, one matching nothing.
+  // §spec-56/57/58/59/62 shape enforcement: every violation is a clean 400.
+  const rejectionCases = [
+    ['legacy mini-language criteria', subscriptionBody({ criteria: 'ClaimResponse.patient=Patient/member-alice' }), /PAS subscription topic/],
+    ['wrong topic URI', subscriptionBody({ criteria: 'http://example.org/other-topic' }), /PAS subscription topic/],
+    ['missing reason', subscriptionBody({ reason: undefined }), /reason is required/],
+    ['blank reason', subscriptionBody({ reason: '   ' }), /reason is required/],
+    ['missing filter extension', subscriptionBody({ _criteria: undefined }), /backport-filter-criteria/],
+    ['non-org filter', subscriptionBody({ _criteria: { extension: [{ url: FILTER_URL, valueString: 'ClaimResponse.patient=Patient/member-alice' }] } }), /org-identifier/],
+    ['foreign org filter', subscriptionBody({ _criteria: { extension: [{ url: FILTER_URL, valueString: `org-identifier=${SUMMIT}` }] } }), /own sending system/],
+    ['mixed org filter', subscriptionBody({ _criteria: { extension: [{ url: FILTER_URL, valueString: `org-identifier=${RIVERSIDE},${SUMMIT}` }] } }), /own sending system/],
+    ['id-only payload content', subscriptionBody({ channel: { type: 'rest-hook', endpoint: `${env.baseUrl}/demo/webhook`, payload: 'application/fhir+json', _payload: { extension: [{ url: CONTENT_URL, valueCode: 'id-only' }] } } }), /full-resource/],
+    ['missing payload content marker', subscriptionBody({ channel: { type: 'rest-hook', endpoint: `${env.baseUrl}/demo/webhook`, payload: 'application/fhir+json' } }), /full-resource/],
+    ['websocket channel', subscriptionBody({ channel: { type: 'websocket', endpoint: `${env.baseUrl}/demo/webhook`, payload: 'application/fhir+json', _payload: { extension: [{ url: CONTENT_URL, valueCode: 'full-resource' }] } } }), /rest-hook/],
+    ['missing endpoint', subscriptionBody({ channel: { type: 'rest-hook', payload: 'application/fhir+json', _payload: { extension: [{ url: CONTENT_URL, valueCode: 'full-resource' }] } } }), /channel.endpoint/],
+    ['server-set status', subscriptionBody({ status: 'error' }), /requested, active, off/],
+    ['no resourceType', { ...subscriptionBody(), resourceType: undefined }, /Subscription resource is required/],
+    ['overlong reason', subscriptionBody({ reason: 'x'.repeat(1001) }), /1000/],
+    ['missing channel', subscriptionBody({ channel: undefined }), /channel is required/],
+    ['overlong endpoint', subscriptionBody({ channel: { type: 'rest-hook', endpoint: `${env.baseUrl}/demo/webhook?${'x'.repeat(500)}`, payload: 'application/fhir+json', _payload: { extension: [{ url: CONTENT_URL, valueCode: 'full-resource' }] } } }), /500 characters/],
+    ['missing payload MIME', subscriptionBody({ channel: { type: 'rest-hook', endpoint: `${env.baseUrl}/demo/webhook`, _payload: { extension: [{ url: CONTENT_URL, valueCode: 'full-resource' }] } } }), /payload \(MIME type\) is required/],
+    ['non-array channel header', subscriptionBody({ channel: { type: 'rest-hook', endpoint: `${env.baseUrl}/demo/webhook`, payload: 'application/fhir+json', header: 'nope', _payload: { extension: [{ url: CONTENT_URL, valueCode: 'full-resource' }] } } }), /array of non-empty strings/],
+    ['blank channel header entry', subscriptionBody({ channel: { type: 'rest-hook', endpoint: `${env.baseUrl}/demo/webhook`, payload: 'application/fhir+json', header: [''], _payload: { extension: [{ url: CONTENT_URL, valueCode: 'full-resource' }] } } }), /array of non-empty strings/],
+  ];
+  for (const [, body, pattern] of rejectionCases) {
+    const res = await request(env.baseUrl, '/fhir/R4/Subscription', {
+      token: tokens.foster,
+      method: 'POST',
+      body,
+    });
+    assert.equal(res.status, 400);
+    assert.match(res.json.issue[0].diagnostics, pattern);
+  }
+
+  // Two subscriptions: foster's matches riverside claims, raman's matches
+  // summit claims (and must stay silent for foster's traffic).
   const matching = await request(env.baseUrl, '/fhir/R4/Subscription', {
     token: tokens.foster,
     method: 'POST',
-    body: {
-      criteria: 'ClaimResponse.patient=Patient/member-alice',
-      endpoint: `${env.baseUrl}/demo/webhook`,
-    },
+    body: subscriptionBody(),
   });
   assert.equal(matching.status, 201);
+  assert.equal(
+    matching.headers.get('location'),
+    `${env.baseUrl}/fhir/R4/Subscription/${matching.json.id}`,
+  );
+  assert.equal(matching.json.resourceType, 'Subscription');
+  assert.equal(matching.json.status, 'active');
+  assert.equal(matching.json.criteria, TOPIC);
   assert.equal(matching.json.channel.type, 'rest-hook');
-  const nonMatching = await request(env.baseUrl, '/fhir/R4/Subscription', {
+  assert.deepEqual(matching.json._criteria.extension, [
+    { url: FILTER_URL, valueString: `org-identifier=${RIVERSIDE}` },
+  ]);
+  const ramanBody = subscriptionBody();
+  ramanBody._criteria.extension[0].valueString = `org-identifier=${SUMMIT}`;
+  const ramanSub = await request(env.baseUrl, '/fhir/R4/Subscription', {
+    token: tokens.raman,
+    method: 'POST',
+    body: ramanBody,
+  });
+  assert.equal(ramanSub.status, 201);
+
+  // channel.header is stored as sent (§spec-57 permits it) but is never
+  // replayed on delivery — a documented deviation: the server must not send
+  // client-chosen headers. Created and removed before any claim lands, so
+  // it cannot affect the delivery counts below.
+  const withHeader = await request(env.baseUrl, '/fhir/R4/Subscription', {
     token: tokens.foster,
     method: 'POST',
-    body: {
-      criteria: 'ClaimResponse.insurer=Organization/org-nobody',
-      endpoint: `${env.baseUrl}/demo/webhook`,
-    },
+    body: subscriptionBody({
+      channel: {
+        type: 'rest-hook',
+        endpoint: `${env.baseUrl}/demo/webhook`,
+        payload: 'application/fhir+json',
+        header: ['x-demo: header'],
+        _payload: { extension: [{ url: CONTENT_URL, valueCode: 'full-resource' }] },
+      },
+    }),
   });
-  assert.equal(nonMatching.status, 201);
+  assert.equal(withHeader.status, 201);
+  assert.deepEqual(withHeader.json.channel.header, ['x-demo: header']);
+  const headerDel = await request(env.baseUrl, `/fhir/R4/Subscription/${withHeader.json.id}`, {
+    token: tokens.foster,
+    method: 'DELETE',
+  });
+  assert.equal(headerDel.status, 204);
 
-  // A new claim for alice triggers exactly one delivery.
+  // A claim carrying riverside's sender id triggers exactly one delivery —
+  // foster's subscription only (§spec-58/60).
   const submitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ date: '2027-03-01', code: '93458' }),
+    body: buildSubmitBundle({ date: '2027-03-01', code: '93458', senderId: RIVERSIDE }),
   });
   assert.equal(submitted.status, 201);
+
+  // A claim WITHOUT TransmissionIdentifiers has no sending system and never
+  // matches an org-identifier subscription (documented deviation).
+  const noSender = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
+    token: tokens.foster,
+    method: 'POST',
+    body: buildSubmitBundle({ date: '2027-03-02', code: '93459' }),
+  });
+  assert.equal(noSender.status, 201);
+
+  // A claim masquerading as another org's sending system is rejected
+  // (§spec-59 spirit: notifications must not route to the wrong org).
+  const spoofed = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
+    token: tokens.foster,
+    method: 'POST',
+    body: buildSubmitBundle({ date: '2027-03-03', code: '93458', senderId: SUMMIT }),
+  });
+  assert.equal(spoofed.status, 400);
+  assert.match(spoofed.json.issue[0].diagnostics, /interchangeSenderID/);
 
   // Poll the (decrypted) audit log for the delivery evidence.
   const auditFile = path.join(process.env.DATA_DIR, 'audit', 'audit.log.jsonl');
@@ -447,17 +561,99 @@ test('subscriptions: SSRF guard, ownership, and rest-hook delivery', async () =>
   // The delivery is attributed to the matching subscription only.
   assert.equal(sent[0].resourceId, matching.json.id);
 
-  // The demo webhook rejects non-ClaimResponse payloads.
+  // Turning the subscription off stops delivery (PUT keeps the id, replaces
+  // the resource, and re-runs validation — §spec-55).
+  const off = await request(env.baseUrl, `/fhir/R4/Subscription/${matching.json.id}`, {
+    token: tokens.foster,
+    method: 'PUT',
+    body: subscriptionBody({ status: 'off' }),
+  });
+  assert.equal(off.status, 200);
+  assert.equal(off.json.status, 'off');
+  assert.equal(off.json.id, matching.json.id);
+  const offClaim = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
+    token: tokens.foster,
+    method: 'POST',
+    body: buildSubmitBundle({ date: '2027-03-04', code: '93459', senderId: RIVERSIDE }),
+  });
+  assert.equal(offClaim.status, 201);
+  // Delivery is awaited inside the request and audit writes resolve before
+  // the response, so a fresh read of the log is authoritative here.
+  const rawAfterOff = await readFile(auditFile, 'utf8');
+  const actionsAfterOff = rawAfterOff
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(decryptString(line)));
+  const sentAfterOff = actionsAfterOff.filter(
+    (entry) => entry.action === 'subscription.notify.sent',
+  );
+  assert.equal(sentAfterOff.length, sent.length, 'off subscriptions are not delivered to');
+
+  // PUT is creator-only and existence-hiding; it re-validates the body.
+  const putByOther = await request(env.baseUrl, `/fhir/R4/Subscription/${matching.json.id}`, {
+    token: tokens.alvarez,
+    method: 'PUT',
+    body: subscriptionBody(),
+  });
+  assert.equal(putByOther.status, 404);
+  const putBad = await request(env.baseUrl, `/fhir/R4/Subscription/${matching.json.id}`, {
+    token: tokens.foster,
+    method: 'PUT',
+    body: subscriptionBody({ criteria: 'ClaimResponse' }),
+  });
+  assert.equal(putBad.status, 400);
+  // Malformed ids are existence-hidden on PUT too (§spec-55 update route).
+  const putUnsafeId = await request(env.baseUrl, '/fhir/R4/Subscription/bad%20id', {
+    token: tokens.foster,
+    method: 'PUT',
+    body: subscriptionBody(),
+  });
+  assert.equal(putUnsafeId.status, 404);
+  const stillOff = await request(env.baseUrl, `/fhir/R4/Subscription/${matching.json.id}`, {
+    token: tokens.foster,
+  });
+  assert.equal(stillOff.status, 200);
+  assert.equal(stillOff.json.status, 'off', 'a rejected PUT leaves the resource unchanged');
+
+  // The demo webhook only accepts the §spec-61 notification shape.
   const badHook = await request(env.baseUrl, '/demo/webhook', {
     method: 'POST',
     body: { hello: 'world' },
   });
   assert.equal(badHook.status, 400);
+  const bareHook = await request(env.baseUrl, '/demo/webhook', {
+    method: 'POST',
+    body: { resourceType: 'ClaimResponse', id: 'x' },
+  });
+  assert.equal(bareHook.status, 400);
+  const emptyBundleHook = await request(env.baseUrl, '/demo/webhook', {
+    method: 'POST',
+    body: { resourceType: 'Bundle', type: 'history', entry: [] },
+  });
+  assert.equal(emptyBundleHook.status, 400);
+  const entrylessHook = await request(env.baseUrl, '/demo/webhook', {
+    method: 'POST',
+    body: {
+      resourceType: 'Bundle',
+      type: 'history',
+      entry: [
+        {
+          fullUrl: `${env.baseUrl}/Parameters/p`,
+          resource: { resourceType: 'Parameters', parameter: [] },
+        },
+        {
+          fullUrl: `${env.baseUrl}/Bundle/b`,
+          resource: { resourceType: 'Bundle', type: 'collection' },
+        },
+      ],
+    },
+  });
+  assert.equal(entrylessHook.status, 400);
 
   // Ownership: list/read/delete only the caller's own subscriptions.
   const list = await request(env.baseUrl, '/fhir/R4/Subscription', { token: tokens.foster });
   assert.equal(list.status, 200);
-  assert.equal(list.json.total, 2);
+  assert.equal(list.json.total, 1);
   const read = await request(env.baseUrl, `/fhir/R4/Subscription/${matching.json.id}`, {
     token: tokens.foster,
   });
@@ -475,6 +671,12 @@ test('subscriptions: SSRF guard, ownership, and rest-hook delivery', async () =>
     token: tokens.foster,
   });
   assert.equal(gone.status, 404);
+  // Cleanup: raman removes their own subscription.
+  const ramanDeleted = await request(env.baseUrl, `/fhir/R4/Subscription/${ramanSub.json.id}`, {
+    token: tokens.raman,
+    method: 'DELETE',
+  });
+  assert.equal(ramanDeleted.status, 204);
 });
 
 test('$submit rejects malformed bundles with OperationOutcome issues', async () => {

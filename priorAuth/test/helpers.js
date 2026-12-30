@@ -204,6 +204,7 @@ export function buildSubmitBundle(options = {}) {
     claimId,
     trn = `TRN-${randomBytes(4).toString('hex')}`,
     item,
+    senderId,
   } = options;
   const claim = {
     resourceType: 'Claim',
@@ -226,6 +227,17 @@ export function buildSubmitBundle(options = {}) {
     ],
     item: [item ?? makeItem({ code, date })],
   };
+  if (senderId !== undefined) {
+    // §spec-58: TransmissionIdentifiers with the interchange sender id
+    // (X12 ISA06). Tests submit as one office at a time; the server
+    // validates the value against the submitting office's identifier.
+    claim.extension = [
+      {
+        url: 'http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-TransmissionIdentifiers',
+        extension: [{ url: 'interchangeSenderID', valueString: senderId }],
+      },
+    ];
+  }
   if (claimId !== undefined) {
     claim.id = claimId;
   }

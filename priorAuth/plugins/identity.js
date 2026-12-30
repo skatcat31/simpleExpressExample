@@ -43,6 +43,20 @@ export async function getOrganization(id) {
   return store.get('organizations', id);
 }
 
+// The organization's primary identifier value (seed records carry a single
+// identifier object; arrays are tolerated). Used for the §spec-58/59
+// sending-system identifier checks on subscriptions and claim submissions.
+export async function getOrganizationIdentifier(id) {
+  const record = await store.get('organizations', id);
+  if (!record) {
+    return undefined;
+  }
+  const identifier = Array.isArray(record.identifier)
+    ? record.identifier[0]
+    : record.identifier;
+  return typeof identifier?.value === 'string' ? identifier.value : undefined;
+}
+
 export async function getPractitioner(id) {
   return store.get('providers', id);
 }
@@ -189,6 +203,7 @@ export default {
   isActiveOn,
   getAccount,
   getOrganization,
+  getOrganizationIdentifier,
   getPractitioner,
   getMember,
   getPlan,

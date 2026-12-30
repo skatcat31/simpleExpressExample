@@ -93,15 +93,15 @@ out of example scope) · ➖ not applicable (client-side rule or note).
 | spec-51 | Subscriptions for final response (SHALL) | ✅ | rest-hook delivery on every change. |
 | spec-52 | Access by systems other than submitter (SHALL) | ✅ | Member/office/payer entitlements. |
 | spec-53 | Member id + provider NPI match (SHALL) | 🔧 M5 | Entitlements are member/office/payer-level; M5 enforces member-id match for TRN inquiries; office-level simplification documented. |
-| spec-54 | R4 Subscriptions per backport IG (SHALL) | 🔧 M3 | M3: topic, PAS Subscription profile, Parameters notification. |
-| spec-55 | CapabilityStatement create/update/delete (SHALL) | 🛠️ M3 | No update interaction today. M3: PUT route + declaration. |
+| spec-54 | R4 Subscriptions per backport IG (SHALL) | ✅ | R4 topic-based subscriptions with the backport `filter-criteria`/`payload-content` extensions; Parameters notification per the IG's notification example. |
+| spec-55 | CapabilityStatement create/update/delete (SHALL) | ✅ | CapabilityStatement declares read/search/create/update/delete; `PUT` route is creator-only. |
 | spec-56 | rest-hook only (SHALL) | ✅ | channel.type fixed. |
-| spec-57 | PAS Subscription profile conformance (SHALL) | 🛠️ M3 | M3: status/reason required; payload content extension fixed full-resource. |
-| spec-58 | criteria = org-identifier=[sending system id] (SHALL) | 🛠️ M3 | M3: org-identifier criteria (comma-separated) matched against Claim TransmissionIdentifiers captured at $submit. |
-| spec-59 | Subscriptions only by the sending system (SHALL) | 🔧 M3 | Creator-only GET/DELETE exist; M3 adds creator-only PUT. |
-| spec-60 | Notify on response change (SHALL) | ✅ | `lib/notify.js` on submit/update/review/cancel. |
-| spec-61 | Notification includes full PAS Response Bundle (SHALL) | 🛠️ M3 | Bare ClaimResponse POST today. M3: Parameters wrapper + inner collection Bundle. |
-| spec-62 | content='full-resource' only (SHALL) | 🛠️ M3 | M3: enforce/reject other content values. |
+| spec-57 | PAS Subscription profile conformance (SHALL) | ✅ | status/reason/criteria/channel enforced; criteria fixed to the topic canonical; payload content fixed `full-resource`. No handshake (delivered immediately) — deviation. |
+| spec-58 | criteria = org-identifier=[sending system id] (SHALL) | ✅ | `backport-filter-criteria` `org-identifier=<id>[,<id>…]` (required) matched against the `interchangeSenderID` captured from Claim TransmissionIdentifiers at $submit; claims without it never match — deviation. |
+| spec-59 | Subscriptions only by the sending system (SHALL) | ✅ | Creator-only CRUD; filter ids must equal the creator's office identifier; claims validate their sender id against the submitting office. |
+| spec-60 | Notify on response change (SHALL) | ✅ | `lib/notify.js` on submit/update/review/cancel, org-identifier matched. |
+| spec-61 | Notification includes full PAS Response Bundle (SHALL) | ✅ | history Bundle `[Parameters, PAS Response Bundle (ClaimResponse + Claim)]` per the IG notification example. |
+| spec-62 | content='full-resource' only (SHALL) | ✅ | `full-resource` enforced; id-only and other content values rejected 400. |
 | spec-63 | Update before new request (SHOULD, client) | ✅ | ClaimUpdate flow implemented. |
 | spec-64 | Server may reject updates (MAY) | ✅ | 409 on denied/cancelled. |
 | spec-65 | Updated Claim referenced in related.claim + in Bundle (SHALL) | ✅+📄 | Related targets (both `Claim/{id}` and `urn:uuid` forms) must resolve to a Claim INCLUDED in the bundle; the echoed target gets minimal validation. The `Claim.id` form (payload Claim carries the target id) = documented deviation; duplicate agreeing related entries tolerated. |
@@ -149,8 +149,9 @@ out of example scope) · ➖ not applicable (client-side rule or note).
 
 ## Summary counts
 
-- spec: 73 rules — ✅ 35 · 🔧 6 · 🛠️ 4 · 📄 12 · ➖ 16 (spec-65 counts as ✅+📄;
-  counts approximate; the table above is authoritative per row).
+- spec: 73 rules — ✅ 46 · 🔧 7 · 🛠️ 2 · 📄 10 · ➖ 8 (compound rows counted
+  once: spec-65's ✅+📄 under ✅, spec-47/48's 📄+🔧 under 🔧; the table above
+  is authoritative per row).
 - conf: 16 rules — ✅ 10 · 🔧 0 · 🛠️ 1 · 📄 1 · ➖ 4.
 - ainfo: 7 rules — 🛠️ 5 · 🔧 2 · 📄 1.
 
@@ -158,7 +159,7 @@ out of example scope) · ➖ not applicable (client-side rule or note).
 
 - **M1 — input conformance:** ✅ DONE — spec-12/13/14/18/20/23/25/65/69/70(shape)/72, conf-11/12.
 - **M2 — response & error shape:** ✅ DONE — spec-30/31/33/34/36/37/39.
-- **M3 — subscriptions:** spec-54/55/57/58/59/61/62.
+- **M3 — subscriptions:** ✅ DONE — spec-54/55/56/57/58/59/60/61/62.
 - **M4 — FAM:** ainfo-2..7 (+ CommunicationRequest mapping documented).
 - **M5 — inquiry & update composition:** spec-43/44/47/48/50/53/68/70(composition), conf-14.
 - **M6 — docs:** spec-4 HRex mapping, README deviations, AGENTS.md, CapabilityStatement.

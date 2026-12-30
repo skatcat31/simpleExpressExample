@@ -114,8 +114,9 @@ export function buildCapabilityStatement() {
           },
           {
             type: 'Subscription',
-            interaction: readInteraction('read', 'search', 'create', 'delete'),
-            documentation: 'REST-hook subscriptions; endpoints are restricted to this server\'s own origin.',
+            interaction: readInteraction('read', 'search', 'create', 'update', 'delete'),
+            documentation:
+              'REST-hook subscriptions to the PAS subscription topic; org-identifier filtered (§spec-58), creator-scoped (§spec-59); endpoints are restricted to this server\'s own origin.',
           },
           {
             type: 'Patient',

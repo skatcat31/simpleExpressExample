@@ -250,20 +250,55 @@ records the actual actor. Cancels skip coverage re-validation on purpose
 
 ### 6. Subscriptions and the demo webhook
 
+Subscriptions follow the PAS Subscription profile (§spec-54..62): `criteria`
+is fixed to the PAS subscription topic, the org filter rides the
+`backport-filter-criteria` extension on `criteria` (§spec-58), and the
+payload-content marker is fixed to `full-resource` (§spec-62).
+
 ```bash
 curl -s -X POST http://localhost:3000/fhir/R4/Subscription \
   -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
-  -d '{ "criteria": "ClaimResponse.patient=Patient/member-alice",
-        "endpoint": "http://localhost:3000/demo/webhook" }'
+  -d '{
+        "resourceType": "Subscription",
+        "status": "active",
+        "reason": "Notify when claim responses change.",
+        "criteria": "http://hl7.org/fhir/us/davinci-pas/SubscriptionTopic/PASSubscriptionTopic",
+        "_criteria": { "extension": [ {
+          "url": "http://hl7.org/fhir/uv/subscriptions-backport/StructureDefinition/backport-filter-criteria",
+          "valueString": "org-identifier=1902000001" } ] },
+        "channel": {
+          "type": "rest-hook",
+          "endpoint": "http://localhost:3000/demo/webhook",
+          "payload": "application/fhir+json",
+          "_payload": { "extension": [ {
+            "url": "http://hl7.org/fhir/uv/subscriptions-backport/StructureDefinition/backport-payload-content",
+            "valueCode": "full-resource" } ] } } }'
 ```
 
-Rest-hook delivery posts matching `ClaimResponse` resources to the endpoint.
-**SSRF guard:** endpoints are restricted at creation time to this server's own
-origin (`PA_PUBLIC_BASE_URL` plus localhost/127.0.0.1 on `PORT`), so the only
-reachable receiver is the built-in `/demo/webhook`. Delivery is
-fire-and-forget and audited; failures are recorded, never thrown. Supported
-criteria: `ClaimResponse`, `ClaimResponse.patient=Patient/{id}`,
-`ClaimResponse.insurer=Organization/{id}`.
+The filter names the sending system(s) whose claims this subscription
+watches: `org-identifier=<id>[,<id>…]`, where each id is a sending-system
+identifier. A subscription may only be created or updated by a provider
+whose office identifier matches every id in its filter (§spec-59), and only
+its creator can read, update (`PUT`), or delete it.
+
+Delivery matches on the submitting office's identifier: `$submit` captures
+the claim's `interchangeSenderID` (X12 ISA06) from its
+`TransmissionIdentifiers` extension, validates it against the submitting
+office's own organization identifier, and freezes it on the claim record.
+Every active subscription whose filter contains that id is notified when a
+ClaimResponse changes (submit, update, cancel, `$review`). Claims submitted
+without the extension carry no sender id and never match (§spec-58).
+
+Notifications follow the IG's PAS Subscription Notification example: a
+`history` Bundle wrapping a `Parameters` resource (`subscription`, `topic`,
+`type=event-notification`, `notification-event` parts with `event-number`,
+`timestamp`, `focus`) and the full PAS Response Bundle — ClaimResponse plus
+the Claim it adjudicates (§spec-61).
+
+**SSRF guard:** endpoints are restricted at creation time to this server's
+own origin (`PA_PUBLIC_BASE_URL` plus localhost/127.0.0.1 on `PORT`), so the
+only reachable receiver is the built-in `/demo/webhook`. Delivery is
+fire-and-forget and audited; failures are recorded, never thrown.
 
 ### 7. Member self-access (HIPAA §164.524)
 
@@ -321,7 +356,7 @@ these are declared in the CapabilityStatement.
 | `/fhir/R4/Claim/{id}/$review` | POST | **Example-specific** payer decision |
 | `/fhir/R4/Claim`, `/Claim/{id}` | GET | Search/read (office, payer, member scopes) |
 | `/fhir/R4/ClaimResponse`, `/ClaimResponse/{id}` | GET | Search/read |
-| `/fhir/R4/Subscription`, `/Subscription/{id}` | GET/POST/DELETE | Rest-hook subscriptions |
+| `/fhir/R4/Subscription`, `/Subscription/{id}` | GET/POST/PUT/DELETE | Rest-hook subscriptions (PAS Subscription profile) |
 | `/fhir/R4/Patient/{id}`, `/Coverage/{id}` | GET | Member self-resources |
 | `/fhir/R4/Organization/{id}`, `/Practitioner/{id}`, `/PractitionerRole/{id}` | GET | Reference resources |
 | `/demo/webhook` | POST | Demo subscription receiver (same-origin only) |
@@ -498,6 +533,27 @@ PA_ENC_KEY=<old> PA_NEW_KEY=<new> DATA_DIR=... npm run rotate-key [-- --dry-run]
   selection to the payer's business rules.)
 - **Service-date fallback.** Items without `servicedDate`/`servicedPeriod` fall
   back to `billablePeriod` start/end for pay-span coverage checks.
+- **Subscription lifecycle without a handshake.** The backport IG's handshake
+  (`requested` → channel probe → `active`) is not implemented: a subscription
+  is delivered to immediately (`status` defaults to `active`; a client may set
+  `requested`/`off`, and `requested` subscriptions stay silent until updated
+  to `active` via `PUT`). `error` is server-set only. The org filter
+  (`backport-filter-criteria`, `org-identifier=<id>[,<id>…]`) is REQUIRED at
+  create/update — §spec-58 gives it no other carrier in R4, and a
+  filter-less subscription would have no delivery semantics. `channel.header`
+  values are stored but not replayed on delivery (no demo consumer; avoids
+  client-chosen headers on a server-originated request). The `topic`
+  canonical is the IG's `PASSubscriptionTopic` artifact URL.
+- **Sending-system identity is the office organization identifier.** §spec-58
+  filters on the "sending system identifier" (X12 ISA06); this example defines
+  it as the submitting office's organization identifier (seeded offices carry
+  an NPI). `$submit` validates a claim's `interchangeSenderID` against the
+  submitting office's own identifier — a claim cannot masquerade as another
+  sending system, which would route its notifications to that org's
+  subscriptions. Claims without the `TransmissionIdentifiers` extension never
+  match org-identifier subscriptions (the extension is must-support but
+  optional on the Claim profile). The value is frozen at `$submit`: updates
+  and reviews cannot change which sending system a claim belongs to.
 - **urn:uuid matching.** `fullUrl` comparison is case-insensitive; the
   `urn:uuid:` *prefix* match for reference resolution is case-sensitive.
 - **Dead defensive code.** A few branches (e.g. coverage-filter rejections that

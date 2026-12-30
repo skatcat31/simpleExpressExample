@@ -88,6 +88,19 @@ network service — storage is encrypted files under the gitignored `data/`.
   then entitled Claims echoed under their request fullUrls, then the claims'
   attachments; identity resources still never surface there (documented
   deviation).
+- **Subscriptions are topic-fixed, org-filtered, creator-scoped.** Every
+  Subscription must conform to the PAS Subscription profile (§spec-57):
+  `criteria` is the fixed PAS topic canonical, the org filter is REQUIRED
+  (`backport-filter-criteria`, `org-identifier=<id>[,<id>…]`, §spec-58), and
+  payload content is fixed `full-resource` (§spec-62 — reject id-only with a
+  clean 400). Only the creator may read/update/delete (§spec-59), and filter
+  ids must equal the creator's office organization identifier. Delivery
+  matches the claim's frozen `state.interchangeSenderID` (validated at
+  `$submit` against the submitting office's identifier — claims can never
+  impersonate another sending system); claims without the extension never
+  match. Notifications are the IG's shape: history Bundle `[Parameters,
+  PAS Response Bundle]` (§spec-61) — never a bare resource. Don't relax the
+  filter requirement or replay `channel.header` on delivery.
 - **FHIR resources stay clean.** Internal bookkeeping (store state, audit
   references, adjudication internals) must never appear in a response resource.
 - **If-Match is optional; mismatch is 412.** Concurrency-sensitive writes

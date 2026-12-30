@@ -409,7 +409,7 @@ test('Subscription GET/DELETE edges and a misconfigured base URL', async () => {
     body: {},
   });
   assert.equal(res.status, 400);
-  assert.match(res.json.issue[0].diagnostics, /criteria and endpoint are required/);
+  assert.match(res.json.issue[0].diagnostics, /Subscription resource is required/);
 
   // Malformed ids and missing subscriptions are existence-hidden 404s.
   res = await request(env.baseUrl, '/fhir/R4/Subscription/bad%20id', { token: tokens.foster });
@@ -440,8 +440,31 @@ test('Subscription GET/DELETE edges and a misconfigured base URL', async () => {
       token: tokens.foster,
       method: 'POST',
       body: {
-        criteria: 'ClaimResponse.patient=Patient/member-omar',
-        endpoint: 'http://127.0.0.1:3000/demo/webhook',
+        resourceType: 'Subscription',
+        reason: 'Edge-case subscription.',
+        criteria:
+          'http://hl7.org/fhir/us/davinci-pas/SubscriptionTopic/PASSubscriptionTopic',
+        _criteria: {
+          extension: [
+            {
+              url: 'http://hl7.org/fhir/uv/subscriptions-backport/StructureDefinition/backport-filter-criteria',
+              valueString: 'org-identifier=1902000001',
+            },
+          ],
+        },
+        channel: {
+          type: 'rest-hook',
+          endpoint: 'http://127.0.0.1:3000/demo/webhook',
+          payload: 'application/fhir+json',
+          _payload: {
+            extension: [
+              {
+                url: 'http://hl7.org/fhir/uv/subscriptions-backport/StructureDefinition/backport-payload-content',
+                valueCode: 'full-resource',
+              },
+            ],
+          },
+        },
       },
     });
     assert.equal(res.status, 201);
@@ -558,55 +581,228 @@ test('deleted payer org or member record invalidates outstanding tokens', async 
 
 test('subscription delivery failures are tolerated and audited', async () => {
   const { notifyClaimResponseUpdate } = (await import('../lib/notify.js')).default;
+  const FILTER_URL =
+    'http://hl7.org/fhir/uv/subscriptions-backport/StructureDefinition/backport-filter-criteria';
+  const TOPIC = 'http://hl7.org/fhir/us/davinci-pas/SubscriptionTopic/PASSubscriptionTopic';
   const state = { createdBy: 'test', createdAt: new Date().toISOString() };
-  await store.put('subscriptions', 'sub-delivery-fail', {
-    id: 'sub-delivery-fail',
+  const orgFiltered = (endpoint) => ({
+    id: `sub-${endpoint.includes('127.0.0.1:1') ? 'fail' : 'http'}`,
     resource: {
       resourceType: 'Subscription',
       status: 'active',
-      criteria: 'ClaimResponse',
+      criteria: TOPIC,
+      _criteria: {
+        extension: [{ url: FILTER_URL, valueString: 'org-identifier=1902000001' }],
+      },
+      channel: { type: 'rest-hook', endpoint, payload: 'application/fhir+json' },
+    },
+    state,
+  });
+  await store.put('subscriptions', 'sub-delivery-fail', orgFiltered('http://127.0.0.1:1/hook'));
+  await store.put(
+    'subscriptions',
+    'sub-delivery-http',
+    orgFiltered(`${env.baseUrl}/fhir/R4/Claim/nope`), // answers 401 -> http-401 outcome
+  );
+  // A subscription without a parsable org filter never matches.
+  await store.put('subscriptions', 'sub-delivery-nofilter', {
+    id: 'sub-delivery-nofilter',
+    resource: {
+      resourceType: 'Subscription',
+      status: 'active',
+      criteria: TOPIC,
       channel: { type: 'rest-hook', endpoint: 'http://127.0.0.1:1/hook', payload: 'application/fhir+json' },
     },
     state,
   });
-  await store.put('subscriptions', 'sub-delivery-http', {
-    id: 'sub-delivery-http',
+  // Defensive fallbacks for hand-stored records: a matching subscription
+  // with no state, no payload MIME, or no channel at all must still go
+  // through the delivery loop (failing loudly, never crashing it).
+  await store.put('subscriptions', 'sub-delivery-minimal', {
+    id: 'sub-delivery-minimal',
     resource: {
       resourceType: 'Subscription',
       status: 'active',
-      criteria: 'ClaimResponse',
-      channel: {
-        type: 'rest-hook',
-        endpoint: `${env.baseUrl}/fhir/R4/Claim/nope`, // answers 401 -> http-401 outcome
-        payload: 'application/fhir+json',
-      },
+      criteria: TOPIC,
+      _criteria: { extension: [{ url: FILTER_URL, valueString: 'org-identifier=1902000001' }] },
+      channel: { type: 'rest-hook', endpoint: 'http://127.0.0.1:1/hook' },
+    },
+  });
+  await store.put('subscriptions', 'sub-delivery-nochannel', {
+    id: 'sub-delivery-nochannel',
+    resource: {
+      resourceType: 'Subscription',
+      status: 'active',
+      criteria: TOPIC,
+      _criteria: { extension: [{ url: FILTER_URL, valueString: 'org-identifier=1902000001' }] },
     },
     state,
   });
   try {
-    const targeted = await notifyClaimResponseUpdate(
-      {
-        resourceType: 'ClaimResponse',
-        patient: { reference: 'Patient/member-alice' },
-        insurer: { reference: 'Organization/org-meridian' },
-      },
-      {},
-    );
-    assert.equal(targeted, 2);
+    const claimRecord = { state: { interchangeSenderID: '1902000001' } };
+    const responseBundle = {
+      resourceType: 'Bundle',
+      type: 'collection',
+      entry: [{ fullUrl: 'urn:uuid:0e24fae6-52f9-42a8-aad4-6ac5f35ce3d2', resource: { resourceType: 'ClaimResponse' } }],
+    };
+    const targeted = await notifyClaimResponseUpdate(claimRecord, responseBundle);
+    assert.equal(targeted, 4);
     // Connection refused and non-2xx outcomes are audited, never thrown.
+
+    // A claim without TransmissionIdentifiers has no sending system: zero
+    // subscriptions are targeted (documented deviation).
+    const untargeted = await notifyClaimResponseUpdate({ state: {} }, responseBundle);
+    assert.equal(untargeted, 0);
   } finally {
     await store.delete('subscriptions', 'sub-delivery-fail');
     await store.delete('subscriptions', 'sub-delivery-http');
+    await store.delete('subscriptions', 'sub-delivery-nofilter');
+    await store.delete('subscriptions', 'sub-delivery-minimal');
+    await store.delete('subscriptions', 'sub-delivery-nochannel');
   }
 });
 
-test('the demo webhook accepts an id-less ClaimResponse', async () => {
+test('the demo webhook accepts a §spec-61 notification with an id-less ClaimResponse', async () => {
   const res = await request(env.baseUrl, '/demo/webhook', {
     method: 'POST',
-    body: { resourceType: 'ClaimResponse' },
+    body: {
+      resourceType: 'Bundle',
+      type: 'history',
+      entry: [
+        {
+          fullUrl: `${env.baseUrl}/Parameters/sub-1`,
+          resource: {
+            resourceType: 'Parameters',
+            parameter: [
+              { name: 'subscription', valueReference: { reference: 'Subscription/sub-1' } },
+              {
+                name: 'topic',
+                valueCanonical:
+                  'http://hl7.org/fhir/us/davinci-pas/SubscriptionTopic/PASSubscriptionTopic',
+              },
+              { name: 'type', valueCode: 'event-notification' },
+            ],
+          },
+        },
+        {
+          fullUrl: `${env.baseUrl}/Bundle/resp-1`,
+          resource: {
+            resourceType: 'Bundle',
+            type: 'collection',
+            entry: [
+              {
+                fullUrl: 'urn:uuid:0e24fae6-52f9-42a8-aad4-6ac5f35ce3d2',
+                resource: { resourceType: 'ClaimResponse' },
+              },
+            ],
+          },
+        },
+      ],
+    },
   });
   assert.equal(res.status, 200);
   assert.equal(res.json.received, true);
+  assert.equal(res.json.resourceType, 'ClaimResponse');
+});
+
+test('getOrganizationIdentifier reads the primary identifier (object or array form)', async () => {
+  const identity = (await import('../plugins/identity.js')).default;
+  // Seeded offices carry a single identifier object.
+  assert.equal(await identity.getOrganizationIdentifier('org-riverside'), '1902000001');
+  // Missing orgs and identifier-less records degrade to undefined.
+  assert.equal(await identity.getOrganizationIdentifier('org-nowhere'), undefined);
+  await store.put('organizations', 'org-test-array', {
+    id: 'org-test-array',
+    identifier: [{ system: 'http://example.org/id', value: 'ARRAY-1' }, { value: 'ARRAY-2' }],
+  });
+  assert.equal(await identity.getOrganizationIdentifier('org-test-array'), 'ARRAY-1');
+  await store.put('organizations', 'org-test-bare', { id: 'org-test-bare' });
+  assert.equal(await identity.getOrganizationIdentifier('org-test-bare'), undefined);
+  await store.delete('organizations', 'org-test-array');
+  await store.delete('organizations', 'org-test-bare');
+});
+
+test('subscription creation fails loudly when the office has no identifier', async () => {
+  const FILTER_URL =
+    'http://hl7.org/fhir/uv/subscriptions-backport/StructureDefinition/backport-filter-criteria';
+  const TOPIC = 'http://hl7.org/fhir/us/davinci-pas/SubscriptionTopic/PASSubscriptionTopic';
+  // Foster's office (org-riverside) carries the seeded NPI. Strip it to
+  // prove the §spec-59 invariant fails loudly (500, empty body on the FHIR
+  // surface) instead of silently accepting a subscription that no sending
+  // system could ever match.
+  const original = await store.get('organizations', 'org-riverside');
+  assert.ok(original?.identifier, 'seed office carries an identifier');
+  try {
+    const { identifier: _stripped, ...rest } = original;
+    await store.put('organizations', 'org-riverside', rest);
+    const res = await request(env.baseUrl, '/fhir/R4/Subscription', {
+      token: tokens.foster,
+      method: 'POST',
+      body: {
+        resourceType: 'Subscription',
+        reason: 'Probe the office-identifier invariant.',
+        criteria: TOPIC,
+        _criteria: { extension: [{ url: FILTER_URL, valueString: 'org-identifier=1902000001' }] },
+      },
+    });
+    assert.equal(res.status, 500);
+    assert.equal(res.json, null, '5XX answers with an empty body (§spec-39)');
+    // The same invariant guards $submit's sender-id capture (§spec-58): a
+    // claim naming a sending system cannot be validated against an office
+    // with no identifier — fail loudly instead (nothing is persisted: the
+    // guard runs before the claim record is built).
+    const submit = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
+      token: tokens.foster,
+      method: 'POST',
+      body: buildSubmitBundle({ date: '2027-02-15', code: '93458', senderId: '1902000001' }),
+    });
+    assert.equal(submit.status, 500);
+    assert.equal(submit.json, null, '5XX answers with an empty body (§spec-39)');
+  } finally {
+    await store.put('organizations', 'org-riverside', original);
+  }
+});
+
+test('the SSRF allowlist honors a valid PORT alongside the base URL', async () => {
+  const FILTER_URL =
+    'http://hl7.org/fhir/uv/subscriptions-backport/StructureDefinition/backport-filter-criteria';
+  const CONTENT_URL =
+    'http://hl7.org/fhir/uv/subscriptions-backport/StructureDefinition/backport-payload-content';
+  const TOPIC = 'http://hl7.org/fhir/us/davinci-pas/SubscriptionTopic/PASSubscriptionTopic';
+  // bootApp leaves PORT unset (the 3000 fallback covers the other side);
+  // here a valid PORT adds localhost/127.0.0.1 on that port to the allowlist.
+  const savedPort = process.env.PORT;
+  process.env.PORT = '4999';
+  try {
+    const res = await request(env.baseUrl, '/fhir/R4/Subscription', {
+      token: tokens.foster,
+      method: 'POST',
+      body: {
+        resourceType: 'Subscription',
+        reason: 'Port-derived allowlist probe.',
+        criteria: TOPIC,
+        _criteria: { extension: [{ url: FILTER_URL, valueString: 'org-identifier=1902000001' }] },
+        channel: {
+          type: 'rest-hook',
+          endpoint: 'http://localhost:4999/demo/webhook',
+          payload: 'application/fhir+json',
+          _payload: { extension: [{ url: CONTENT_URL, valueCode: 'full-resource' }] },
+        },
+      },
+    });
+    assert.equal(res.status, 201);
+    const del = await request(env.baseUrl, `/fhir/R4/Subscription/${res.json.id}`, {
+      token: tokens.foster,
+      method: 'DELETE',
+    });
+    assert.equal(del.status, 204);
+  } finally {
+    if (savedPort === undefined) {
+      delete process.env.PORT;
+    } else {
+      process.env.PORT = savedPort;
+    }
+  }
 });
 
 // --- store filesystem errors ------------------------------------------------------

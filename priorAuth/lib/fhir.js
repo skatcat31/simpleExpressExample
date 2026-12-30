@@ -19,6 +19,27 @@ export const EXTENSION_INFO_CANCELLED = `${PAS_BASE}/modifierextension-infoCance
 export const EXTENSION_CERTIFICATION_TYPE = `${PAS_BASE}/extension-certificationType`;
 export const EXTENSION_SERVICE_ITEM_REQUEST_TYPE = `${PAS_BASE}/extension-serviceItemRequestType`;
 export const EXTENSION_ITEM_TRACE_NUMBER = `${PAS_BASE}/extension-itemTraceNumber`;
+// §spec-58: X12 transmission tracking on the Claim (ISA06 sender id and
+// friends). Sub-extension URLs are the bare names the extension profile
+// fixes (applicationSenderCode, interchangeSenderID, ...).
+export const EXTENSION_TRANSMISSION_IDENTIFIERS = `${PAS_BASE}/extension-TransmissionIdentifiers`;
+export const TRANSMISSION_INTERCHANGE_SENDER_ID = 'interchangeSenderID';
+
+// Subscriptions (§spec-54..62). The PAS Subscription profile fixes
+// Subscription.criteria to the topic's canonical URL; the org filter and
+// the payload-content marker ride the R5-backport primitive extensions
+// (`_criteria.extension` / `channel._payload.extension`).
+export const PAS_SUBSCRIPTION_TOPIC =
+  'http://hl7.org/fhir/us/davinci-pas/SubscriptionTopic/PASSubscriptionTopic';
+export const BACKPORT_FILTER_CRITERIA =
+  'http://hl7.org/fhir/uv/subscriptions-backport/StructureDefinition/backport-filter-criteria';
+export const BACKPORT_PAYLOAD_CONTENT =
+  'http://hl7.org/fhir/uv/subscriptions-backport/StructureDefinition/backport-payload-content';
+// §spec-62: only full-resource subscriptions are supported (id-only is a
+// v2.0.1 backport affordance this IG version does not offer).
+export const SUBSCRIPTION_PAYLOAD_CONTENT = 'full-resource';
+// Lifecycle codes a client may set; 'error' is server-set only.
+export const SUBSCRIPTION_CLIENT_STATUSES = new Set(['requested', 'active', 'off']);
 
 // X12 code systems backing PAS extension values. Terminology bindings are
 // NOT validated at runtime (offline example — see conformance-matrix.md);
@@ -187,6 +208,20 @@ export function getExtension(element, url) {
   return Array.isArray(element?.extension)
     ? element.extension.find((ext) => ext?.url === url)
     : undefined;
+}
+
+// §spec-58: the interchange sender id (X12 ISA06) a Claim carries on its
+// TransmissionIdentifiers extension, or null when the claim omits the
+// extension or the sub-extension. Claims without one never match
+// org-identifier subscriptions (documented deviation).
+export function interchangeSenderID(claim) {
+  const ext = getExtension(claim, EXTENSION_TRANSMISSION_IDENTIFIERS);
+  const sender = Array.isArray(ext?.extension)
+    ? ext.extension.find((child) => child?.url === TRANSMISSION_INTERCHANGE_SENDER_ID)
+    : undefined;
+  return typeof sender?.valueString === 'string' && sender.valueString !== ''
+    ? sender.valueString
+    : null;
 }
 
 export function reviewActionCode(element) {

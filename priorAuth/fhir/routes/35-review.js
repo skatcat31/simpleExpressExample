@@ -11,6 +11,7 @@
 
 import { Router } from 'express';
 import Ajv from 'ajv';
+import { publicBaseUrl } from '../../lib/config.js';
 import { HttpError } from '../../lib/errors.js';
 import { ifMatchMatches, isSafeId } from '../../lib/fhir.js';
 import {
@@ -20,6 +21,7 @@ import {
   REVIEW_PENDED,
   applyItemDecision,
   bumpVersion,
+  pasResponseBundle,
 } from '../../lib/pas.js';
 import { notifyClaimResponseUpdate } from '../../lib/notify.js';
 import audit from '../../plugins/audit.js';
@@ -239,7 +241,17 @@ router.post('/:id/$review', async (req, res, next) => {
       resourceId: record.id,
       outcome: 'success',
     });
-    await notifyClaimResponseUpdate(responseRecord.resource, record);
+    // §spec-61: the notification carries the full PAS Response Bundle —
+    // the decided ClaimResponse plus the Claim it adjudicates. ($review's
+    // own response stays a bare ClaimResponse: it is an example-specific
+    // operation, not a PAS transaction.)
+    const notificationBundle = pasResponseBundle(responseRecord.resource, [
+      {
+        fullUrl: `${publicBaseUrl()}/fhir/R4/Claim/${record.id}`,
+        resource: record.resource,
+      },
+    ]);
+    await notifyClaimResponseUpdate(record, notificationBundle);
 
     res.json(responseRecord.resource);
   } catch (error) {

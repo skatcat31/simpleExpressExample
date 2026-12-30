@@ -24,7 +24,7 @@ const cryptoLib = await import('../plugins/crypto.js');
 const identity = (await import('../plugins/identity.js')).default;
 const passwords = await import('../plugins/passwords.js');
 const { AuditLog } = await import('../plugins/audit.js');
-const { matchesCriteria } = (await import('../lib/notify.js')).default;
+const { subscriptionOrgIdentifiers } = (await import('../lib/notify.js')).default;
 const accessLogger = (await import('../middleware/00-access-logger.js')).default;
 const rateLimit = (await import('../middleware/30-rate-limit.js')).default;
 const notFound = (await import('../middleware/80-not-found.js')).default;
@@ -174,11 +174,15 @@ test('fhir.js: extension builders and accessors', () => {
   const authorizedDetail = fhir.itemAuthorizedDetailExtension({
     productOrService: { coding: [{ code: '93458' }] },
     quantity: 2,
+    unitPrice: { value: 120.5, currency: 'USD' },
   });
   assert.deepEqual(authorizedDetail.extension, [
     { url: 'productOrServiceCode', valueCodeableConcept: { coding: [{ code: '93458' }] } },
     { url: 'quantity', valueQuantity: { value: 2, unit: 'Units' } },
+    { url: 'unitPrice', valueMoney: { value: 120.5, currency: 'USD' } },
   ]);
+  // A null quantity is treated like an absent one.
+  assert.deepEqual(fhir.itemAuthorizedDetailExtension({ quantity: null }).extension, []);
 
   assert.deepEqual(fhir.infoChangedExtension(), {
     url: fhir.EXTENSION_INFO_CHANGED,
@@ -1313,24 +1317,38 @@ test('audit: entry defaults, cross-instance load, verify, and read errors', asyn
   await assert.rejects(() => directory.verify());
 });
 
-// --- lib/notify.js (matchesCriteria) ----------------------------------------
+// --- lib/notify.js (subscriptionOrgIdentifiers) ------------------------------
 
-test('notify: criteria mini-language matching', () => {
-  const response = {
-    resourceType: 'ClaimResponse',
-    patient: { reference: 'Patient/member-alice' },
-    insurer: { reference: 'Organization/org-meridian' },
-  };
-  assert.equal(matchesCriteria('', response), true); // blank criteria matches all
-  assert.equal(matchesCriteria(undefined, response), true);
-  assert.equal(matchesCriteria('ClaimResponse', response), true);
-  assert.equal(matchesCriteria('  ClaimResponse  ', response), true);
-  assert.equal(matchesCriteria('ClaimResponse=x', response), true); // no field
-  assert.equal(matchesCriteria('Claim', response), false); // other resource type
-  assert.equal(matchesCriteria('Claim Response', response), false); // unparsable
-  assert.equal(matchesCriteria('Patient.patient=Patient/member-alice', response), false);
-  assert.equal(matchesCriteria('ClaimResponse.patient=Patient/member-alice', response), true);
-  assert.equal(matchesCriteria('ClaimResponse.patient=Patient/member-omar', response), false);
-  assert.equal(matchesCriteria('ClaimResponse.insurer=Organization/org-meridian', response), true);
-  assert.equal(matchesCriteria('ClaimResponse.foo=bar', response), false);
+test('notify: org-identifier filter parsing', () => {
+  const FILTER_URL =
+    'http://hl7.org/fhir/uv/subscriptions-backport/StructureDefinition/backport-filter-criteria';
+  const withFilter = (valueString) => ({
+    id: 'sub-1',
+    resource: {
+      resourceType: 'Subscription',
+      _criteria: { extension: [{ url: FILTER_URL, valueString }] },
+    },
+  });
+  // A single id and a comma-separated list both parse.
+  assert.deepEqual(subscriptionOrgIdentifiers(withFilter('org-identifier=1902000001')), [
+    '1902000001',
+  ]);
+  assert.deepEqual(subscriptionOrgIdentifiers(withFilter('org-identifier=a,b')), ['a', 'b']);
+  // Whitespace around the expression and ids is tolerated.
+  assert.deepEqual(subscriptionOrgIdentifiers(withFilter('  org-identifier= a , b ')), ['a', 'b']);
+  // Anything else is null — a subscription without a parsable filter never
+  // matches (no blanket-delivery fallback).
+  assert.equal(subscriptionOrgIdentifiers(undefined), null);
+  assert.equal(subscriptionOrgIdentifiers({ id: 's', resource: {} }), null);
+  assert.equal(
+    subscriptionOrgIdentifiers({
+      id: 's',
+      resource: { _criteria: { extension: [{ url: 'http://example.org/other', valueString: 'org-identifier=a' }] } },
+    }),
+    null,
+  );
+  assert.equal(subscriptionOrgIdentifiers(withFilter('ClaimResponse.patient=Patient/member-alice')), null);
+  assert.equal(subscriptionOrgIdentifiers(withFilter('org-identifier=')), null);
+  assert.equal(subscriptionOrgIdentifiers(withFilter('org-identifier=a,,b')), null);
+  assert.equal(subscriptionOrgIdentifiers(withFilter('identifier=a')), null);
 });

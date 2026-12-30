@@ -25,6 +25,7 @@ import {
   hasExtension,
   hasModifierExtension,
   ifMatchMatches,
+  interchangeSenderID,
   isSafeId,
   mapReferences,
   meta,
@@ -502,6 +503,30 @@ async function handleSubmit(req, res) {
   const context = await resolveClaimContext(auth, claim, entries);
   crossCheckCoverage(claim, entries);
 
+  // §spec-58: capture the interchange sender id (X12 ISA06) the claim
+  // carries on its TransmissionIdentifiers extension. It must be the
+  // submitting office's own organization identifier — a claim may not
+  // masquerade as another sending system, which would route its
+  // notifications to that org's subscriptions. Claims without the extension
+  // carry no sender id and never match org-identifier subscriptions
+  // (documented deviation). The value is frozen on the record: ClaimUpdates
+  // cannot change which sending system a claim belongs to.
+  const senderId = interchangeSenderID(claim);
+  if (senderId !== null) {
+    const officeIdentifier = await identity.getOrganizationIdentifier(auth.officeId);
+    if (typeof officeIdentifier !== 'string' || officeIdentifier === '') {
+      // Server-side misconfiguration, never a client error: fail loudly.
+      throw new Error('Submitting office has no organization identifier');
+    }
+    if (senderId !== officeIdentifier) {
+      throw new HttpError(
+        400,
+        'Claim TransmissionIdentifiers interchangeSenderID must be the submitting office\'s own identifier (§spec-58/59)',
+        { issueCode: 'invariant' },
+      );
+    }
+  }
+
   // Canonicalize request-scoped references before persistence, then collect
   // the clinical/supporting entries as claim attachments. Identity resources
   // are NOT copied — the store stays the truth (see buildCanonicalReferences).
@@ -524,6 +549,9 @@ async function handleSubmit(req, res) {
       submittedBy: auth.account.id,
       practitionerId: auth.practitionerId,
       officeId: auth.officeId,
+      // §spec-58: frozen at $submit; null when the claim carried no
+      // TransmissionIdentifiers extension (never matches subscriptions).
+      interchangeSenderID: senderId,
       memberId: context.member.id,
       payerOrgId: context.payerOrg.id,
       planId: context.plan.id,
@@ -555,9 +583,15 @@ async function handleSubmit(req, res) {
     resourceId: claim.id,
     outcome: 'success',
   });
-  await notifyClaimResponseUpdate(responseResource, record);
+  // §spec-61: the notification carries the same full PAS Response Bundle
+  // the submitter receives.
+  const responseBundle = pasResponseBundle(
+    responseResource,
+    buildResponseEcho(entries, claim, responseResource, canonical),
+  );
+  await notifyClaimResponseUpdate(record, responseBundle);
 
-  res.status(201).json(pasResponseBundle(responseResource, buildResponseEcho(entries, claim, responseResource, canonical)));
+  res.status(201).json(responseBundle);
 }
 
 // Re-verify an update bundle against the store and bind it to the stored
@@ -692,8 +726,12 @@ async function handleUpdate(req, res, auth, claim, entries) {
       resourceId: existing.id,
       outcome: 'success',
     });
-    await notifyClaimResponseUpdate(response.resource, existing);
-    res.status(200).json(pasResponseBundle(response.resource, buildResponseEcho(entries, existing.resource, response.resource)));
+    const responseBundle = pasResponseBundle(
+      response.resource,
+      buildResponseEcho(entries, existing.resource, response.resource),
+    );
+    await notifyClaimResponseUpdate(existing, responseBundle);
+    res.status(200).json(responseBundle);
     return;
   }
 
@@ -753,8 +791,12 @@ async function handleUpdate(req, res, auth, claim, entries) {
     resourceId: existing.id,
     outcome: 'success',
   });
-  await notifyClaimResponseUpdate(response.resource, existing);
-  res.status(200).json(pasResponseBundle(response.resource, buildResponseEcho(entries, existing.resource, response.resource)));
+  const responseBundle = pasResponseBundle(
+    response.resource,
+    buildResponseEcho(entries, existing.resource, response.resource),
+  );
+  await notifyClaimResponseUpdate(existing, responseBundle);
+  res.status(200).json(responseBundle);
 }
 
 // $inquiry: right-to-know. Each referenced Claim is returned only when the
