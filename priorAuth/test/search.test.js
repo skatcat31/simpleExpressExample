@@ -237,3 +237,37 @@ test('the CapabilityStatement declares the new search parameters', async () => {
     assert.ok(names.includes('insurer'));
   }
 });
+
+test('the CapabilityStatement declares the IG operations and Subscription interactions', async () => {
+  const res = await request(env.baseUrl, '/fhir/R4/metadata');
+  assert.equal(res.status, 200);
+  const claim = res.json.rest[0].resource.find((entry) => entry.type === 'Claim');
+  const ops = Object.fromEntries(
+    claim.operation.map((op) => [op.name, op.definition ?? null]),
+  );
+  // The package ships OperationDefinitions for both standard operations.
+  assert.equal(
+    ops.submit,
+    'http://hl7.org/fhir/us/davinci-pas/OperationDefinition/Claim-submit',
+  );
+  assert.equal(
+    ops.inquiry,
+    'http://hl7.org/fhir/us/davinci-pas/OperationDefinition/Claim-inquiry',
+  );
+  // $review is example-specific: declared, but with no IG OperationDefinition.
+  assert.ok(claim.operation.some((op) => op.name === 'review'));
+  assert.equal(ops.review, null);
+
+  // §spec-55: create/update/delete interactions for Subscription are declared.
+  const subscription = res.json.rest[0].resource.find(
+    (entry) => entry.type === 'Subscription',
+  );
+  const interactions = subscription.interaction.map((entry) => entry.code);
+  for (const code of ['create', 'update', 'delete']) {
+    assert.ok(interactions.includes(code), `missing ${code} interaction`);
+  }
+
+  // Task/$submit-attachment (example-specific FAM completion) is declared.
+  const task = res.json.rest[0].resource.find((entry) => entry.type === 'Task');
+  assert.ok(task.operation.some((op) => op.name === 'submit-attachment'));
+});

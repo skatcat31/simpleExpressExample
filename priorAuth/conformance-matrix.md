@@ -43,7 +43,7 @@ out of example scope) · ➖ not applicable (client-side rule or note).
 | spec-1 | US Core profiles for supplementary info (SHALL) | 📄 | Attachments accepted, not US Core-profiled; vendoring US Core rejected in the spike. README deviations. |
 | spec-2 | Other relevant profiles (SHOULD) | ➖ | Open-ended; not applicable to the example. |
 | spec-3 | CRD/DTR compliance (SHOULD) | 📄 | FAM models questionnaire TRNs (TRN-keyed Questionnaire stand-in) without a full DTR service; CommunicationRequest mapping documented, not implemented. |
-| spec-4 | HRex Security & Privacy (SHALL) | 🔧 M6 | Security model is HIPAA/OWASP-mapped; M6 adds the HRex mapping doc. |
+| spec-4 | HRex Security & Privacy (SHALL) | ✅ | Every HRex requirement (sec-1…sec-20 + Da Vinci Guiding Principles) mapped onto the implementation in `HRex-mapping.md`; deployment-level items (TLS/mTLS, consent stack) documented as such. |
 | spec-5 | ≤1 endpoint per coverage when discovering (SHALL) | ✅ | Single-endpoint model (conf-3 governs). |
 | spec-6 | One endpoint for all coverages without discovery (SHALL) | ✅ | `lib/capability.js` — one PAS endpoint. |
 | spec-7 | Synchronous ≤15 s (SHOULD) | ✅ | `$submit` is fully synchronous. |
@@ -149,7 +149,7 @@ out of example scope) · ➖ not applicable (client-side rule or note).
 
 ## Summary counts
 
-- spec: 73 rules — ✅ 54 · 🔧 1 · 🛠️ 0 · 📄 10 · ➖ 8 (compound rows counted
+- spec: 73 rules — ✅ 55 · 🔧 0 · 🛠️ 0 · 📄 10 · ➖ 8 (compound rows counted
   once under the leading emoji: spec-47/48/53/68 and spec-65's ✅+📄 under ✅;
   the table above is authoritative per row).
 - conf: 16 rules — ✅ 11 · 🔧 0 · 🛠️ 0 · 📄 1 · ➖ 4 (conf-14's ✅+📄 under ✅).
@@ -163,6 +163,8 @@ out of example scope) · ➖ not applicable (client-side rule or note).
 - **M4 — FAM:** ✅ DONE — ainfo-2/6/7 implemented; ainfo-3/4/5 as documented
   stand-ins; CommunicationRequest mapping documented, not implemented.
 - **M5 — inquiry & update composition:** ✅ DONE — spec-43/44/47/48/50/53/68/70(composition), conf-14.
-- **M6 — docs:** spec-4 HRex mapping, README deviations, AGENTS.md, CapabilityStatement.
+- **M6 — docs:** ✅ DONE — spec-4 HRex mapping (`HRex-mapping.md`), README
+  deviations expanded, AGENTS.md validator-pipeline invariant, CapabilityStatement
+  §spec-55/56 documentation.
 - **M7 — user-behavior hardening + quality:** cross-surface isolation tests (incl. new
   FAM/Task/subscription surfaces), data-integrity invariants, coverage gates, demo.

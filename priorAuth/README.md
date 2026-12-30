@@ -505,6 +505,13 @@ forbids an OperationOutcome there. Every other route answers with plain JSON.
   fields). Route `:id` parameters and the `patient` search parameter are
   checked against a traversal-safe id shape (dot-only ids like `..` rejected)
   before they can reach the store layer.
+- **Da Vinci HRex mapping.** PAS §spec-4 requires compliance with the HRex
+  Security & Privacy page; [`HRex-mapping.md`](HRex-mapping.md) maps every HRex
+  requirement (sec-1…sec-20 plus the Da Vinci Guiding Principles) onto this
+  implementation. One deployment note from it: **TLS termination (HRex sec-9/10)
+  is the deployment's responsibility** — this example binds plain HTTP only
+  because the demo runs on localhost; put it behind TLS (NIST SP 800-52) in any
+  real deployment.
 
 ### HIPAA alignment (this example, not legal advice)
 
@@ -669,8 +676,27 @@ PA_ENC_KEY=<old> PA_NEW_KEY=<new> DATA_DIR=... npm run rotate-key [-- --dry-run]
   match org-identifier subscriptions (the extension is must-support but
   optional on the Claim profile). The value is frozen at `$submit`: updates
   and reviews cannot change which sending system a claim belongs to.
-- **urn:uuid matching.** `fullUrl` comparison is case-insensitive; the
-  `urn:uuid:` *prefix* match for reference resolution is case-sensitive.
+- **urn:uuid-only fullUrls, case-insensitive matching.** §spec-16 also allows
+  the REST-URL form for `Bundle.entry.fullUrl`; this example accepts only
+  `urn:uuid:<guid>` (stricter, documented deviation). `fullUrl` comparison is
+  case-insensitive; the `urn:uuid:` *prefix* match for reference resolution is
+  case-sensitive.
+- **No X12 relay — FHIR-native end to end.** §spec-26..29 describe relaying the
+  entire PAS Bundle to the payer as an X12 275 (BDS01 filter `B64`, format
+  `HL`). This example is FHIR-native: no 278↔FHIR conversion, no 275 relay —
+  the payer backend is a black box modeled by `$review` (above). X12 code
+  systems appear only as coding inside FHIR elements (278 review actions, 755
+  PWK01 attachment codes, 1322 certification types, 306 decisions).
+- **Terminology bindings are enforced only where the IG enforces them.** The
+  validator checks code *systems* and shapes where a profile or rule names
+  them (X12 1322/1525 for certification/request type, the LOINC attachment
+  value set, X12 306 review codes, PWK01 system) — but there is no general
+  ValueSet-expansion or `vs()` binding validation; unknown codes inside an
+  enforced system pass shape-only.
+- **Retention (§spec-73) is satisfied by construction.** Pended
+  authorizations must remain queryable for at least 6 months; this example
+  never deletes claims or responses, so pended results stay queryable
+  indefinitely. Retention/purge windows are operational policy, not app logic.
 - **Dead defensive code.** A few branches (e.g. coverage-filter rejections that
   the seed data can never trigger) exist for defense in depth and are uncovered
   by tests by design.
@@ -710,5 +736,7 @@ priorAuth/
 ├── test/                 # node --test suites + helpers
 ├── data/                 # gitignored runtime storage (encrypted)
 ├── plan.md               # the build plan
+├── conformance-matrix.md # rule-by-rule IG conformance verdicts
+├── HRex-mapping.md       # Da Vinci HRex security mapping (spec-4 evidence)
 └── AGENTS.md             # rules for AI agents working in this folder
 ```

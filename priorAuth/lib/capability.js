@@ -8,8 +8,14 @@ function readInteraction(...codes) {
   return codes.map((code) => ({ code }));
 }
 
-function operation(name, documentation) {
-  return { name, documentation };
+function operation(name, documentation, definition) {
+  const op = { name, documentation };
+  // `definition` links to the IG's OperationDefinition when the package ships
+  // one (Claim-submit / Claim-inquiry); example-specific operations have none.
+  if (definition) {
+    op.definition = definition;
+  }
+  return op;
 }
 
 export function buildCapabilityStatement() {
@@ -67,12 +73,14 @@ export function buildCapabilityStatement() {
                   'MedicationRequest, Encounter, Location) are persisted with the claim as attachments ' +
                   'and returned by $inquiry; identity resources are not copied (the store stays the truth). ' +
                   'References inside persisted resources are canonicalized to durable Type/id forms.',
+                'http://hl7.org/fhir/us/davinci-pas/OperationDefinition/Claim-submit',
               ),
               operation(
                 'inquiry',
                 'Right-to-know inquiry about one or more claims. Entitled claims are returned ' +
                   'in an inquiry response bundle: ClaimResponse first, then each Claim echoed ' +
                   'under its request fullUrl, then the claim\'s persisted attachments.',
+                'http://hl7.org/fhir/us/davinci-pas/OperationDefinition/Claim-inquiry',
               ),
               operation(
                 'review',
@@ -119,7 +127,11 @@ export function buildCapabilityStatement() {
             type: 'Subscription',
             interaction: readInteraction('read', 'search', 'create', 'update', 'delete'),
             documentation:
-              'REST-hook subscriptions to the PAS subscription topic; org-identifier filtered (§spec-58), creator-scoped (§spec-59); endpoints are restricted to this server\'s own origin.',
+              'REST-hook subscriptions to the PAS subscription topic (§spec-55: the ' +
+              'create/update/delete interactions required there are declared above); ' +
+              'rest-hook channel type only (§spec-56); org-identifier filtered ' +
+              '(§spec-58), creator-scoped (§spec-59); endpoints are restricted to this ' +
+              "server's own origin.",
           },
           {
             type: 'Task',

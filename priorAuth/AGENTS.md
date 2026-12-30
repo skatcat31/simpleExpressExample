@@ -8,7 +8,9 @@ Guidance for AI agents (and humans) working in `priorAuth/`. Read the root
 A standalone FHIR R4 (4.0.1) prior-authorization example modeled on the HL7 Da
 Vinci PAS IG v2.2.1, built on SimpleExpress 2.x + Express 5. Full documentation
 (including security model, HIPAA/OWASP mappings, and documented deviations
-from the IG) lives in `README.md`. The build plan is in `plan.md`.
+from the IG) lives in `README.md`. Rule-by-rule IG conformance verdicts are in
+`conformance-matrix.md`; the Da Vinci HRex security mapping (PAS §spec-4
+evidence) is in `HRex-mapping.md`. The build plan is in `plan.md`.
 
 ## Commands
 
@@ -61,6 +63,20 @@ network service — storage is encrypted files under the gitignored `data/`.
 - **Route ids go through `isSafeId`** (`lib/fhir.js`): the FHIR id regex plus
   rejection of `.`/`..`, so traversal shapes answer 404/400 instead of
   surfacing store-layer 500s. The `patient` search parameter uses it too.
+- **Validator pipeline contract.** `lib/validate-bundle.js` is the single gate
+  for `$submit`/`$inquiry` bundle shape: pure functions (`validateSubmitBundle`
+  → `{claim, entries, isUpdate, targetId}`, `validateInquiryBundle` → request
+  list) that run FIRST — right after the scope check, before any store read or
+  write — and fail fast on the first violation (`bad()` throws a 400 with
+  `issueCode` + `expression`; one OperationOutcome issue, never a pile).
+  Routes consume the parsed result directly; never re-parse a body inside a
+  route, and never persist before validation completes. The validator is
+  structural + profile only (urn:uuid-only fullUrls, PAS required elements,
+  extension shapes, reference closure, §spec-14 dedup, ClaimUpdate flows);
+  terminology bindings are never expanded offline — value SHAPES are enforced,
+  and code membership only where the IG ships an offline-enumerable set (LOINC
+  attachment codes, X12 system checks). New bundle rules belong in this file
+  with §spec references, not in routes.
 - **Identity links are seed-only.** No endpoint may mutate
   provider↔office, office↔plan, or member↔pay-span records. Tests mutate the
   store directly to prove per-request re-verification reacts.
