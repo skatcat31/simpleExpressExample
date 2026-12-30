@@ -28,3 +28,22 @@ holds only shared items: this file, `README.md`, `.gitignore`, and
   `package-lock.json` — CI discovers example folders automatically and
   relies on these.
 - Add a one-line entry with a link to its README in the root `README.md`.
+
+## Commit signing (AI coders)
+
+Every commit in this repository — human or AI — must be SSH-signed. The
+signing config lives in the user's global git config (`commit.gpgsign=true`,
+`gpg.format=ssh`, `user.signingkey` pointing at an ed25519 key), and GitHub
+verifies the resulting signatures.
+
+- Never bypass signing: do not commit with `--no-verify` expecting it to skip
+  signatures, and never disable or override `commit.gpgsign`, `gpg.format`,
+  or `user.signingkey` to make a commit "easier". If signing fails, stop and
+  report it — an unsigned commit is a broken commit here.
+- AI-authored commits are signed with the same configured key as the human's;
+  the signature attests that the repository owner pushed the change, not that
+  they typed every line. Authorship is attributed in the message instead:
+  AI agents add a trailer naming the tool and model, e.g.
+  `Co-Authored-By: OpenCode (model-id, provider) <noreply@opencode.ai>`.
+- Do not claim human authorship for AI-generated work, and do not invent
+  `Co-Authored-By` trailers for work an AI did not do.
