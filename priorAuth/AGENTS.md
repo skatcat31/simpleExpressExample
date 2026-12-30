@@ -101,6 +101,23 @@ network service — storage is encrypted files under the gitignored `data/`.
   match. Notifications are the IG's shape: history Bundle `[Parameters,
   PAS Response Bundle]` (§spec-61) — never a bare resource. Don't relax the
   filter requirement or replay `channel.header` on delivery.
+- **FAM tasks are payer-created, provider-completed.** `$review`
+  pend-with-request creates one `profile-task`-shaped Task per request type
+  (§ainfo-7, `lib/fam.js`): PWK01 codes (X12 755 — system enforced, codes
+  shape-only, the IG value set ships no expansion), LOINC attachment codes
+  (enforced against the shipped value set), and the single 102089-0 whose
+  TRN (item-level `itemTraceNumber`, else the claim TRN) is the DTR context
+  id keyed to the seeded Questionnaire library. `$submit-attachment` is
+  `pa.submit` and office-bound (existence-hidden 404s); the kind binding is
+  strict — code tasks take a DocumentReference whose `type` carries a
+  requested LOINC code (PWK01 tasks accept any document), questionnaire
+  tasks take a QuestionnaireResponse whose `questionnaire` resolves to the
+  task's TRN-keyed Questionnaire. Attachments append to the claim's
+  `state.attachments` ($inquiry surfaces them) and the task flips to
+  `completed`; the claim stays pended. FAM submissions never fire
+  subscription notifications (the ClaimResponse is untouched), and tasks are
+  never created for non-pended decisions. Don't relax the LOINC
+  solicited-document match or the TRN resolution order.
 - **FHIR resources stay clean.** Internal bookkeeping (store state, audit
   references, adjudication internals) must never appear in a response resource.
 - **If-Match is optional; mismatch is 412.** Concurrency-sensitive writes

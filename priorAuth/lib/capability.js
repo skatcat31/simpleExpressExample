@@ -83,7 +83,10 @@ export function buildCapabilityStatement() {
                   '(CodeableConcept, landing as adjudication.reason); a "modify" decision also ' +
                   'accepts approvedUnits (integer >= 0) and returns the authorized detail as a ' +
                   'ClaimResponse.addItem with the itemAuthorizedDetail extension (§spec-37). ' +
-                  'A whole-claim decision accepts a shared reason. Decisions without extras stay valid.',
+                  'A whole-claim decision accepts a shared reason. Decisions without extras stay valid. ' +
+                  'A pended item may also carry "attachmentRequests" (LOINC attachment codes, ' +
+                  'X12 755 PWK01 codes, or the single 102089-0 questionnaire code), which creates ' +
+                  'FAM Task resources (§ainfo-2/§ainfo-7) completed via Task/$submit-attachment.',
               ),
             ],
           },
@@ -117,6 +120,44 @@ export function buildCapabilityStatement() {
             interaction: readInteraction('read', 'search', 'create', 'update', 'delete'),
             documentation:
               'REST-hook subscriptions to the PAS subscription topic; org-identifier filtered (§spec-58), creator-scoped (§spec-59); endpoints are restricted to this server\'s own origin.',
+          },
+          {
+            type: 'Task',
+            interaction: readInteraction('read', 'search'),
+            documentation:
+              'FAM (§ainfo-4..7): additional-information requests. $review creates one PAS ' +
+              'Task per request type (PWK01 / LOINC / questionnaire) when a pended item ' +
+              'carries attachmentRequests; providers see their office\'s tasks, payer ' +
+              'reviewers see their own.',
+            search: [
+              {
+                name: 'status',
+                type: 'token',
+                documentation: 'Exact Task status (requested | completed).',
+              },
+              {
+                name: 'for',
+                type: 'reference',
+                documentation: 'The patient the task is about (bare id or Patient/{id}).',
+              },
+            ],
+            operation: [
+              operation(
+                'submit-attachment',
+                'EXAMPLE-SPECIFIC (the CDex $submit-attachment stand-in): POST ONE ' +
+                  'DocumentReference (code tasks) or QuestionnaireResponse (questionnaire ' +
+                  'tasks) to complete the task. The resource is appended to the claim\'s ' +
+                  'attachments ($inquiry surfaces it) and the task flips to completed. ' +
+                  'Requires pa.submit and office ownership of the task\'s claim.',
+              ),
+            ],
+          },
+          {
+            type: 'Questionnaire',
+            interaction: readInteraction('read'),
+            documentation:
+              'FAM questionnaire library stand-in (§ainfo-3/§ainfo-6): read-only, keyed ' +
+              'by the TRN context id; no search surface.',
           },
           {
             type: 'Patient',

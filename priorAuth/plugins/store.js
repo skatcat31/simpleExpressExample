@@ -27,6 +27,8 @@ export const COLLECTION_NAMES = [
   'claims',
   'claimResponses',
   'subscriptions',
+  'tasks',
+  'questionnaires',
   'revokedTokens',
 ];
 

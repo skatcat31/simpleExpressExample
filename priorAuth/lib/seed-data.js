@@ -351,6 +351,33 @@ export const SEED_RECORDS = {
       links: { memberId: 'member-lena' },
     },
   ],
+
+  // FAM (§ainfo-3/§ainfo-6): a sample payer Questionnaire standing in for
+  // the payer's DTR library. The id IS the TRN context id — a claim whose
+  // TRN is this value, pended with the 102089-0 LOINC code, resolves its
+  // questionnaire-context Task input to this Questionnaire.
+  questionnaires: [
+    {
+      resourceType: 'Questionnaire',
+      id: 'TRN-102089-0001',
+      status: 'active',
+      title: 'Clinical Needs Review',
+      item: [
+        {
+          linkId: 'clinical-summary',
+          type: 'group',
+          item: [
+            { linkId: 'primary-diagnosis', type: 'string' },
+            { linkId: 'supporting-notes', type: 'text' },
+          ],
+        },
+      ],
+    },
+  ],
+
+  // FAM Tasks are runtime records (created by $review, completed by
+  // $submit-attachment); the collection starts empty.
+  tasks: [],
 };
 
 export default SEED_RECORDS;

@@ -42,7 +42,7 @@ out of example scope) · ➖ not applicable (client-side rule or note).
 | --- | --- | --- | --- |
 | spec-1 | US Core profiles for supplementary info (SHALL) | 📄 | Attachments accepted, not US Core-profiled; vendoring US Core rejected in the spike. README deviations. |
 | spec-2 | Other relevant profiles (SHOULD) | ➖ | Open-ended; not applicable to the example. |
-| spec-3 | CRD/DTR compliance (SHOULD) | 📄 | FAM models questionnaire TRNs without a full DTR service (M4). |
+| spec-3 | CRD/DTR compliance (SHOULD) | 📄 | FAM models questionnaire TRNs (TRN-keyed Questionnaire stand-in) without a full DTR service; CommunicationRequest mapping documented, not implemented. |
 | spec-4 | HRex Security & Privacy (SHALL) | 🔧 M6 | Security model is HIPAA/OWASP-mapped; M6 adds the HRex mapping doc. |
 | spec-5 | ≤1 endpoint per coverage when discovering (SHALL) | ✅ | Single-endpoint model (conf-3 governs). |
 | spec-6 | One endpoint for all coverages without discovery (SHALL) | ✅ | `lib/capability.js` — one PAS endpoint. |
@@ -140,12 +140,12 @@ out of example scope) · ➖ not applicable (client-side rule or note).
 | Rule | Requirement (abridged) | Verdict | Evidence / deviation |
 | --- | --- | --- | --- |
 | ainfo-1 | Prefer initial DTR invocation (SHOULD) | 📄 | No DTR integration; documented. |
-| ainfo-2 | Request additional info: PWK01 / LOINC / 102089-0 (MAY) | 🛠️ M4 | M4: `$review` pend-with-request in these forms. |
-| ainfo-3 | TRN with 102089-0 = DTR context id (SHALL) | 🛠️ M4 | Questionnaire TRNs in Task inputs; seeded sample questionnaire round-trip. |
-| ainfo-4 | PAS Task profile conveys request (SHALL) | 🔧 M4 | Example stand-in: server creates profile-task-shaped Tasks (CDex out of scope). |
-| ainfo-5 | All request codes as task input (SHOULD) | 🔧 M4 | Request codes land in Task inputs. |
-| ainfo-6 | 102089-0 TRNs exchanged as Task.input (SHALL) | 🛠️ M4 | questionnaires-needed input slice. |
-| ainfo-7 | Separate Task per request type (SHALL) | 🛠️ M4 | One Task for codes, one for questionnaires. |
+| ainfo-2 | Request additional info: PWK01 / LOINC / 102089-0 (MAY) | ✅ | `$review` pend-with-request implements all three forms (`attachmentRequests`: X12 755 PWK01 codes, LOINC attachment codes enforced against the shipped value set, single 102089-0). |
+| ainfo-3 | TRN with 102089-0 = DTR context id (SHALL) | 🔧 | questionnaire-context carries the item-level itemTraceNumber TRN, falling back to the claim TRN; the seeded Questionnaire is keyed by TRN (DTR retrieval stand-in — no DTR service). |
+| ainfo-4 | PAS Task profile conveys request (SHALL) | 🔧 | Server creates profile-task-shaped Tasks (meta.profile, fixed intent/reasonCode, PASTaskCodes, payer identifier, paLineNumber extension). CDex out of scope — the IG places Task creation provider-side; here the payer's server materializes the 278-response request (documented). |
+| ainfo-5 | All request codes as task input (SHOULD) | 🔧 | Every requested code lands as an attachments-needed input (one per code, line-bound); no CDex to feed. |
+| ainfo-6 | 102089-0 TRNs exchanged as Task.input (SHALL) | ✅ | The questionnaire task carries the TRN as its questionnaire-context input (valueString + paLineNumber). |
+| ainfo-7 | Separate Task per request type (SHALL) | ✅ | One Task per request type per item: PWK01, LOINC, and questionnaire requests each get their own Task. |
 
 ## Summary counts
 
@@ -153,14 +153,15 @@ out of example scope) · ➖ not applicable (client-side rule or note).
   once: spec-65's ✅+📄 under ✅, spec-47/48's 📄+🔧 under 🔧; the table above
   is authoritative per row).
 - conf: 16 rules — ✅ 10 · 🔧 0 · 🛠️ 1 · 📄 1 · ➖ 4.
-- ainfo: 7 rules — 🛠️ 5 · 🔧 2 · 📄 1.
+- ainfo: 7 rules — ✅ 3 · 🔧 3 · 📄 1.
 
 ## Milestone map (what each milestone closes)
 
 - **M1 — input conformance:** ✅ DONE — spec-12/13/14/18/20/23/25/65/69/70(shape)/72, conf-11/12.
 - **M2 — response & error shape:** ✅ DONE — spec-30/31/33/34/36/37/39.
 - **M3 — subscriptions:** ✅ DONE — spec-54/55/56/57/58/59/60/61/62.
-- **M4 — FAM:** ainfo-2..7 (+ CommunicationRequest mapping documented).
+- **M4 — FAM:** ✅ DONE — ainfo-2/6/7 implemented; ainfo-3/4/5 as documented
+  stand-ins; CommunicationRequest mapping documented, not implemented.
 - **M5 — inquiry & update composition:** spec-43/44/47/48/50/53/68/70(composition), conf-14.
 - **M6 — docs:** spec-4 HRex mapping, README deviations, AGENTS.md, CapabilityStatement.
 - **M7 — user-behavior hardening + quality:** cross-surface isolation tests (incl. new

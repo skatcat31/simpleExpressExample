@@ -8,6 +8,12 @@
 // as per-item adjudications carrying the reviewAction extension (§spec-36
 // X12 306 codes), a "modify" decision returns the authorized detail as a
 // ClaimResponse.addItem (§spec-37), and matching subscriptions are notified.
+//
+// FAM extension (§ainfo-2/§ainfo-4/§ainfo-7): a pended item can carry
+// "attachmentRequests" (LOINC attachment codes, X12 755 PWK01 codes, or the
+// single 102089-0 questionnaire code). Each request type becomes a PAS Task
+// profile resource the provider completes via $submit-attachment (see
+// fhir/routes/36-task.js and lib/fam.js).
 
 import { Router } from 'express';
 import Ajv from 'ajv';
@@ -24,6 +30,15 @@ import {
   pasResponseBundle,
 } from '../../lib/pas.js';
 import { notifyClaimResponseUpdate } from '../../lib/notify.js';
+import {
+  TASK_CODE_ATTACHMENT,
+  TASK_CODE_QUESTIONNAIRE,
+  buildFamTask,
+  buildFamTaskRecord,
+  groupAttachmentRequests,
+  normalizeAttachmentRequest,
+  resolveQuestionnaireTrn,
+} from '../../lib/fam.js';
 import audit from '../../plugins/audit.js';
 import identity from '../../plugins/identity.js';
 import store from '../../plugins/store.js';
@@ -48,6 +63,24 @@ const reviewSchema = ajv.compile({
           // route rejects approvedUnits on any other decision.
           approvedUnits: { type: 'integer', minimum: 0 },
           reason: { type: 'object' },
+          // FAM (§ainfo-2): additional-information requests, pended items
+          // only. Each entry asks for one attachment: a LOINC attachment
+          // code (system defaults to LOINC), an X12 755 PWK01 code, or the
+          // single 102089-0 questionnaire code.
+          attachmentRequests: {
+            type: 'array',
+            minItems: 1,
+            items: {
+              type: 'object',
+              required: ['code'],
+              properties: {
+                system: { type: 'string', minLength: 1, maxLength: 200 },
+                code: { type: 'string', minLength: 1, maxLength: 100 },
+                display: { type: 'string', maxLength: 200 },
+              },
+              additionalProperties: false,
+            },
+          },
         },
         additionalProperties: false,
       },
@@ -160,6 +193,9 @@ router.post('/:id/$review', async (req, res, next) => {
       record.resource.item.map((item) => [item.sequence, item]),
     );
     const decisionsToApply = [];
+    // FAM (§ainfo-2): per-item attachment requests, classified during
+    // validation so an invalid code 400s before any decision is applied.
+    const famBySequence = new Map();
     if (Array.isArray(items)) {
       const seen = new Set();
       for (const item of items) {
@@ -181,6 +217,28 @@ router.post('/:id/$review', async (req, res, next) => {
             `Item ${item.sequence} "approvedUnits" requires the "modify" decision`,
             { issueCode: 'invalid' },
           );
+        }
+        if (item.attachmentRequests !== undefined) {
+          if (item.decision !== 'pended') {
+            throw new HttpError(
+              400,
+              `Item ${item.sequence} "attachmentRequests" requires the "pended" decision`,
+              { issueCode: 'invalid' },
+            );
+          }
+          const normalized = item.attachmentRequests.map(normalizeAttachmentRequest);
+          const seenCodes = new Set();
+          for (const request of normalized) {
+            const key = `${request.system}|${request.code}`;
+            if (seenCodes.has(key)) {
+              throw new HttpError(
+                400,
+                `Duplicate attachment request ${request.code} on item ${item.sequence}`,
+              );
+            }
+            seenCodes.add(key);
+          }
+          famBySequence.set(item.sequence, groupAttachmentRequests(normalized));
         }
         decisionsToApply.push({
           sequence: item.sequence,
@@ -233,6 +291,80 @@ router.post('/:id/$review', async (req, res, next) => {
     record.state.updatedAt = new Date().toISOString();
     await store.put('claims', record.id, record);
     await store.put('claimResponses', responseRecord.id, responseRecord);
+
+    // FAM (§ainfo-4/§ainfo-7): each pended item's attachment requests
+    // become PAS Task profile resources — one Task per request type
+    // (PWK01, LOINC, questionnaire). The tasks stand in for the CDex
+    // workflow; the provider completes them via $submit-attachment.
+    const payerOrg = await store.get('organizations', record.state.payerOrgId);
+    const famTasks = [];
+    for (const [sequence, groups] of famBySequence) {
+      const base = {
+        claimRecord: record,
+        responseRecord,
+        payerIdentifier: payerOrg.identifier ?? null,
+        sequence,
+      };
+      const taskState = {
+        payerOrgId: record.state.payerOrgId,
+        officeId: record.state.officeId,
+        memberId: record.state.memberId,
+        claimId: record.id,
+        sequence,
+      };
+      // §ainfo-2 order: PWK01 codes, then LOINC codes, then the
+      // questionnaire request.
+      for (const codes of [groups.pwk01, groups.loinc]) {
+        if (codes.length === 0) {
+          continue;
+        }
+        const task = buildFamTask({
+          ...base,
+          taskCode: TASK_CODE_ATTACHMENT,
+          attachments: codes,
+        });
+        famTasks.push(
+          buildFamTaskRecord(task, {
+            ...taskState,
+            kind: 'code',
+            requestedCodes: codes.map((request) => ({
+              system: request.system,
+              code: request.code,
+            })),
+            questionnaireId: null,
+          }),
+        );
+      }
+      if (groups.questionnaire) {
+        // §ainfo-3/§ainfo-6: the TRN associated with the 102089-0 request
+        // is the DTR context id (item-level itemTraceNumber, else the
+        // claim-level TRN).
+        const trn = resolveQuestionnaireTrn(record.resource, sequence);
+        const task = buildFamTask({
+          ...base,
+          taskCode: TASK_CODE_QUESTIONNAIRE,
+          trn,
+        });
+        famTasks.push(
+          buildFamTaskRecord(task, {
+            ...taskState,
+            kind: 'questionnaire',
+            requestedCodes: null,
+            questionnaireId: trn,
+          }),
+        );
+      }
+    }
+    for (const taskRecord of famTasks) {
+      await store.put('tasks', taskRecord.id, taskRecord);
+      await audit.record({
+        actor: { sub: auth.account.id, role: auth.role },
+        action: 'task.requested',
+        resourceType: 'Task',
+        resourceId: taskRecord.id,
+        outcome: 'success',
+      });
+    }
 
     await audit.record({
       actor: { sub: auth.account.id, role: auth.role },

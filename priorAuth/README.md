@@ -342,6 +342,57 @@ the configured public base URL — never from the request's `Host` header. The
 Repeated query parameters (`?created=…&created=…`) are rejected `400`. All of
 these are declared in the CapabilityStatement.
 
+### 9. Requesting additional information (FAM)
+
+A reviewer can pend a claim while asking for more documentation — the FHIR
+form of the X12 278 Response's attachment requests (§ainfo-2). A pended item
+may carry `attachmentRequests`: LOINC attachment codes (system defaults to
+`http://loinc.org`), X12 755 PWK01 codes, or the single `102089-0`
+questionnaire code:
+
+```bash
+curl -s -X POST "http://localhost:3000/fhir/R4/Claim/$CLAIM_ID/\$review" \
+  -H "authorization: Bearer $REVIEWER" -H 'content-type: application/json' \
+  -d '{"items":[{"sequence":1,"decision":"pended","attachmentRequests":[
+        {"code":"11526-1"},
+        {"system":"https://codesystem.x12.org/005010/755","code":"15"},
+        {"code":"102089-0"}]}]}'
+```
+
+Per §ainfo-7 the server creates one PAS **Task** per request type (PWK01 /
+LOINC / questionnaire). Each task conforms to the PAS Task profile: the TRN
+identifier, `intent: order`, a PASTaskCodes code, the payer's identifier as
+requester/owner, a `reasonReference` to the claim, and `payer-url` /
+`attachments-needed` (or `questionnaire-context`) inputs — each line-bound via
+the `serviceLineNumber` extension. The questionnaire TRN comes from the item's
+`itemTraceNumber` extension, else the claim's TRN (§ainfo-3), and acts as the
+DTR context id: the seeded sample Questionnaire `TRN-102089-0001` stands in
+for the payer's DTR library.
+
+The provider completes a task with **`$submit-attachment`** (the
+example-specific stand-in for CDex's operation):
+
+```bash
+TASK_ID=$(curl -s "http://localhost:3000/fhir/R4/Task?for=member-alice&status=requested" \
+  -H "authorization: Bearer $TOKEN" \
+  | jq -r '.entry[].resource | select(.code.coding[0].code=="attachment-request-code") | .id' | head -1)
+
+curl -s -X POST "http://localhost:3000/fhir/R4/Task/$TASK_ID/\$submit-attachment" \
+  -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{"resourceType":"DocumentReference","status":"current",
+       "type":{"coding":[{"system":"http://loinc.org","code":"11526-1"}]}}'
+```
+
+Code tasks take a `DocumentReference` whose `type` carries one of the
+requested LOINC codes (PWK01 tasks accept any document — the X12 755 code
+list ships without an expansion); questionnaire tasks take a
+`QuestionnaireResponse` whose `questionnaire` reference resolves to the
+task's TRN-keyed Questionnaire. The resource is appended to the claim's
+attachments (`$inquiry` surfaces it) and the task flips to `completed`. The
+claim stays pended, so the reviewer decides whenever they like. Visibility
+follows the usual rules: providers see their office's tasks, payer reviewers
+see the tasks they created, and anyone else's tasks answer `404`.
+
 ## API surface
 
 | Endpoint | Methods | Purpose |
@@ -357,14 +408,17 @@ these are declared in the CapabilityStatement.
 | `/fhir/R4/Claim`, `/Claim/{id}` | GET | Search/read (office, payer, member scopes) |
 | `/fhir/R4/ClaimResponse`, `/ClaimResponse/{id}` | GET | Search/read |
 | `/fhir/R4/Subscription`, `/Subscription/{id}` | GET/POST/PUT/DELETE | Rest-hook subscriptions (PAS Subscription profile) |
+| `/fhir/R4/Task`, `/Task/{id}` | GET | FAM additional-information requests (search: `status`, `for`) |
+| `/fhir/R4/Task/{id}/$submit-attachment` | POST | **Example-specific** FAM completion (CDex stand-in) |
+| `/fhir/R4/Questionnaire/{id}` | GET | FAM questionnaire library (TRN-keyed, read-only) |
 | `/fhir/R4/Patient/{id}`, `/Coverage/{id}` | GET | Member self-resources |
 | `/fhir/R4/Organization/{id}`, `/Practitioner/{id}`, `/PractitionerRole/{id}` | GET | Reference resources |
 | `/demo/webhook` | POST | Demo subscription receiver (same-origin only) |
 
 Store ids **are** FHIR ids: `Patient/member-alice`, `Practitioner/prov-foster`,
 `Organization/org-riverside`, `Coverage/coverage-{memberId}`,
-`PractitionerRole/role-{linkId}`. Claims, ClaimResponses, and Subscriptions get
-UUID ids.
+`PractitionerRole/role-{linkId}`, and FAM Questionnaires keyed by their TRN.
+Claims, ClaimResponses, Subscriptions, and FAM Tasks get UUID ids.
 
 ## Error conventions
 
@@ -494,6 +548,34 @@ PA_ENC_KEY=<old> PA_NEW_KEY=<new> DATA_DIR=... npm run rotate-key [-- --dry-run]
   `itemAuthorizedDetail` (the modify case, §spec-36/37),
   `reason` → `adjudication.reason`. Decision codes map onto X12 306
   (A1/A3/A4/A6/C) in the nested `reviewAction` extension.
+- **FAM tasks are server-created (CDex stand-in).** The IG's additional
+  information flow runs through CDex, which is out of scope here. The
+  narrative places Task creation provider-side; this example instead
+  materializes the 278-Response attachment requests as `profile-task`-shaped
+  Tasks when `$review` pends an item with `attachmentRequests` — one Task per
+  request type (§ainfo-7). `$submit-attachment` is example-specific too (the
+  PAS package ships no OperationDefinition for it; the PASTempCodes `CDEX`
+  code only names the flow): it takes ONE resource body, binds the kind
+  strictly (code tasks → DocumentReference, questionnaire tasks →
+  QuestionnaireResponse answering the task's TRN-keyed Questionnaire),
+  requires solicited LOINC documents to carry a requested code in `type`
+  (PWK01 tasks accept any DocumentReference — the IG's PWK01 value set ships
+  without an expansion, so only its system is enforced), and appends the
+  resource to the claim's attachments. FAM submissions fire no subscription
+  notification: the ClaimResponse is untouched.
+- **Task requester/owner is the payer identifier.** The profile's element
+  shorts say "Provider ID — only send the identifier", but the FAM narrative
+  and its mapping table state that `Task.requester.identifier` (and the
+  owner) represent the PAYER id (`ClaimResponse.insurer.identifier[0]`); the
+  narrative wins. `Task.status` uses the standard R4 codes `requested` /
+  `completed` (the required `hrex-task-status` binding is not shipped with
+  the IG package; these codes are valid under it too).
+- **DTR is a seeded stand-in.** §ainfo-3's "DTR context id" is modeled as
+  the Questionnaire's id itself: the example seeds one Questionnaire keyed
+  by `TRN-102089-0001`, and `$submit-attachment` resolves a response's
+  `questionnaire` reference against that library. There is no real DTR
+  service, and the CommunicationRequest mapping (the IG example's shape) is
+  documented, not implemented.
 - **Office-level updates/cancels.** Any practitioner at the submitting office
   may update or cancel its claims (bound to the claim's member/payer, audited
   as the actual actor). This follows the X12 278 trading-partner model — the

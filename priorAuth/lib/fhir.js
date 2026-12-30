@@ -19,6 +19,9 @@ export const EXTENSION_INFO_CANCELLED = `${PAS_BASE}/modifierextension-infoCance
 export const EXTENSION_CERTIFICATION_TYPE = `${PAS_BASE}/extension-certificationType`;
 export const EXTENSION_SERVICE_ITEM_REQUEST_TYPE = `${PAS_BASE}/extension-serviceItemRequestType`;
 export const EXTENSION_ITEM_TRACE_NUMBER = `${PAS_BASE}/extension-itemTraceNumber`;
+// FAM (§ainfo-4..7): the service-line number rides Task.input slices and
+// CommunicationRequest payloads via this extension (valuePositiveInt).
+export const EXTENSION_SERVICE_LINE_NUMBER = `${PAS_BASE}/extension-serviceLineNumber`;
 // §spec-58: X12 transmission tracking on the Claim (ISA06 sender id and
 // friends). Sub-extension URLs are the bare names the extension profile
 // fixes (applicationSenderCode, interchangeSenderID, ...).
@@ -314,6 +317,7 @@ export default {
   EXTENSION_CERTIFICATION_TYPE,
   EXTENSION_SERVICE_ITEM_REQUEST_TYPE,
   EXTENSION_ITEM_TRACE_NUMBER,
+  EXTENSION_SERVICE_LINE_NUMBER,
   X12_CERTIFICATION_TYPE_SYSTEM,
   X12_REQUEST_TYPE_SYSTEM,
   X12_REVIEW_ACTION_SYSTEM,
