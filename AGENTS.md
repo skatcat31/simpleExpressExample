@@ -28,3 +28,28 @@ holds only shared items: this file, `README.md`, `.gitignore`, and
   `package-lock.json` — CI discovers example folders automatically and
   relies on these.
 - Add a one-line entry with a link to its README in the root `README.md`.
+
+## Commit attribution (AI coders)
+
+AI-assisted commits must be attributed in the message with a
+`Co-Authored-By` trailer identifying the tool that did the work. The
+trailer's email must be one valid for that tool's own convention — never
+borrowed from another tool:
+
+- OpenCode: `Co-Authored-By: OpenCode (<model>, <provider>) <noreply@opencode.ai>`
+- Claude Code: `Co-Authored-By: Claude <noreply@anthropic.com>`
+- GitHub Copilot: `Co-Authored-By: Copilot <175728472+Copilot@users.noreply.github.com>`
+- Other harnesses/agents: use their documented trailer convention; if you
+  can't find one, ask rather than guess.
+
+Keep the model/provider detail where the tool's convention supports it so
+attribution stays precise.
+
+- Do not claim human authorship for AI-generated work, and do not invent
+  `Co-Authored-By` trailers for work an AI did not do.
+
+Signing is optional: the owner's global git config SSH-signs commits
+(`commit.gpgsign=true`, ed25519 key) and GitHub shows them Verified, but an
+unsigned commit is not broken and signing must never block or complicate one.
+Never disable or override the global signing config. Bot-generated commits
+(Dependabot, CI) are exempt — their bot identity is the attribution.
