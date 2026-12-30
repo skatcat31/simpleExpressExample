@@ -29,21 +29,27 @@ holds only shared items: this file, `README.md`, `.gitignore`, and
   relies on these.
 - Add a one-line entry with a link to its README in the root `README.md`.
 
-## Commit signing (AI coders)
+## Commit attribution (AI coders)
 
-Every commit in this repository — human or AI — must be SSH-signed. The
-signing config lives in the user's global git config (`commit.gpgsign=true`,
-`gpg.format=ssh`, `user.signingkey` pointing at an ed25519 key), and GitHub
-verifies the resulting signatures.
+AI-assisted commits must be attributed in the message with a
+`Co-Authored-By` trailer identifying the tool that did the work. The
+trailer's email must be one valid for that tool's own convention — never
+borrowed from another tool:
 
-- Never bypass signing: do not commit with `--no-verify` expecting it to skip
-  signatures, and never disable or override `commit.gpgsign`, `gpg.format`,
-  or `user.signingkey` to make a commit "easier". If signing fails, stop and
-  report it — an unsigned commit is a broken commit here.
-- AI-authored commits are signed with the same configured key as the human's;
-  the signature attests that the repository owner pushed the change, not that
-  they typed every line. Authorship is attributed in the message instead:
-  AI agents add a trailer naming the tool and model, e.g.
-  `Co-Authored-By: OpenCode (model-id, provider) <noreply@opencode.ai>`.
+- OpenCode: `Co-Authored-By: OpenCode (<model>, <provider>) <noreply@opencode.ai>`
+- Claude Code: `Co-Authored-By: Claude <noreply@anthropic.com>`
+- GitHub Copilot: `Co-Authored-By: Copilot <175728472+Copilot@users.noreply.github.com>`
+- Other harnesses/agents: use their documented trailer convention; if you
+  can't find one, ask rather than guess.
+
+Keep the model/provider detail where the tool's convention supports it so
+attribution stays precise.
+
 - Do not claim human authorship for AI-generated work, and do not invent
   `Co-Authored-By` trailers for work an AI did not do.
+
+Signing is optional: the owner's global git config SSH-signs commits
+(`commit.gpgsign=true`, ed25519 key) and GitHub shows them Verified, but an
+unsigned commit is not broken and signing must never block or complicate one.
+Never disable or override the global signing config. Bot-generated commits
+(Dependabot, CI) are exempt — their bot identity is the attribution.
