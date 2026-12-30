@@ -23,7 +23,6 @@ import {
 } from './helpers.js';
 
 const NPI_SYSTEM = 'http://hl7.org/fhir/us/core/StructureDefinition/us-core-npi';
-const CPT_SYSTEM = 'http://www.ama-assn.org/go/cpt';
 const INFO_CHANGED = 'http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-infoChanged';
 // §spec-69: the cancel marker is a MODIFIER extension.
 const INFO_CANCELLED =
@@ -754,7 +753,8 @@ test('subscription creation fails loudly when the office has no identifier', asy
   const original = await store.get('organizations', 'org-riverside');
   assert.ok(original?.identifier, 'seed office carries an identifier');
   try {
-    const { identifier: _stripped, ...rest } = original;
+    const rest = { ...original };
+    delete rest.identifier;
     await store.put('organizations', 'org-riverside', rest);
     const res = await request(env.baseUrl, '/fhir/R4/Subscription', {
       token: tokens.foster,

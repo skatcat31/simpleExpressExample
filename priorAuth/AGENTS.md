@@ -29,8 +29,10 @@ npm run rotate-key     # re-encrypt all records under a new PA_ENC_KEY (stop ser
 `PA_ENC_KEY` + `PA_NEW_KEY`) in the environment; see README "Data integrity
 tooling". They are excluded from c8 coverage (`scripts/**` in `.c8rc.json`).
 
-There is no lint step and no build step. Never add a database, Docker, or
-network service — storage is encrypted files under the gitignored `data/`.
+There is no build step. Lint runs via ESLint 9 flat config (`npm run lint`;
+`eslint.config.js`, minimal recommended ruleset) and is part of CI. Never add
+a database, Docker, or network service — storage is encrypted files under the
+gitignored `data/`.
 
 ## Hard rules
 
