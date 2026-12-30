@@ -7,17 +7,16 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import {
+  SUPPORTING_INFO_CATEGORY,
   UUIDS,
   buildInquiryBundle,
   buildSubmitBundle,
   bootApp,
+  certificationType,
   demoTokens,
   request,
   submitParts,
 } from './helpers.js';
-
-const CERTIFICATION_TYPE =
-  'http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-certificationType';
 
 const CLINICAL_TYPES = [
   'Condition',
@@ -59,6 +58,16 @@ function addEntry(bundle, fullUrl, resource) {
   bundle.entry.push({ fullUrl, resource });
 }
 
+// Declare an attachment-style entry via Claim.supportingInfo (§spec-20):
+// every clinical entry in the bundle must be pointed at by the Claim.
+function declareSupportingInfo(bundle, fullUrls) {
+  claimEntry(bundle).supportingInfo = fullUrls.map((fullUrl, index) => ({
+    sequence: index + 1,
+    category: SUPPORTING_INFO_CATEGORY,
+    valueReference: { reference: fullUrl },
+  }));
+}
+
 async function submit(bundle) {
   const res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
@@ -87,11 +96,9 @@ before(async () => {
   env = await bootApp({ env: { PA_RATE_TOKEN_PER_MIN: '1000' } });
   tokens = await demoTokens(env.baseUrl);
 
-  // One claim carrying one attachment of every clinical type, a
-  // supportingInfo reference to the Condition, and cross-references between
-  // attachments.
+  // One claim carrying one attachment of every clinical type, supportingInfo
+  // declarations for all of them, and cross-references between attachments.
   const rich = buildSubmitBundle({ date: '2027-02-15' });
-  claimEntry(rich).supportingInfo = [{ sequence: 1, reference: { reference: URNS.condition } }];
   addEntry(rich, URNS.condition, {
     resourceType: 'Condition',
     code: { coding: [{ system: 'http://hl7.org/fhir/sid/icd-10-cm', code: 'I25.10' }] },
@@ -124,38 +131,52 @@ before(async () => {
     status: 'active',
     name: 'Foster Family Medicine',
   });
+  declareSupportingInfo(rich, [
+    URNS.condition,
+    URNS.document,
+    URNS.questionnaire,
+    URNS.medication,
+    URNS.encounter,
+    URNS.location,
+  ]);
   const richRes = await submit(rich);
   richClaimId = submitParts(richRes.json).claim.id;
   richSubmitJson = richRes.json;
 
   // A claim whose attachments carry references that CANNOT be canonicalized:
-  // an urn without an entry, a PractitionerRole urn, an unknown-Organization
-  // urn, and a Coverage whose beneficiary is not the claim's patient.
+  // an id-less Patient entry, a PractitionerRole naming id-less identity
+  // entries, an unknown-Organization urn, and a Coverage whose beneficiary is
+  // not the claim's patient. Every reference still resolves WITHIN the bundle
+  // (§spec-13) — what fails is the canonicalization step, not the closure.
   const odd = buildSubmitBundle({ date: '2027-02-16' });
+  addEntry(odd, URNS.orphan, {
+    // A Patient entry without id/identifier: references to it resolve in the
+    // bundle but can never be canonicalized to a store record.
+    resourceType: 'Patient',
+    name: [{ family: 'Nobody', text: 'Nobody' }],
+  });
   addEntry(odd, URNS.condition, {
     resourceType: 'Condition',
     code: { coding: [{ system: 'http://hl7.org/fhir/sid/icd-10-cm', code: 'I10' }] },
     subject: { reference: URNS.orphan },
   });
-  addEntry(odd, URNS.role, {
-    resourceType: 'PractitionerRole',
-    id: 'role-test',
-    practitioner: { reference: 'Practitioner/prov-foster' },
-    organization: { reference: 'Organization/org-riverside' },
-  });
-  addEntry(odd, URNS.unknownOrg, { resourceType: 'Organization', id: 'org-unknown' });
-  // Identity entries without ids: the canonicalizer must skip the store
-  // lookup rather than hand an undefined key to the store layer.
   addEntry(odd, URNS.idlessOrg, { resourceType: 'Organization', name: 'Unknown clinic' });
   addEntry(odd, URNS.idlessPractitioner, {
     resourceType: 'Practitioner',
     name: [{ family: 'Nobody', text: 'Nobody' }],
   });
+  addEntry(odd, URNS.role, {
+    resourceType: 'PractitionerRole',
+    id: 'role-test',
+    practitioner: { reference: URNS.idlessPractitioner },
+    organization: { reference: URNS.idlessOrg },
+  });
+  addEntry(odd, URNS.unknownOrg, { resourceType: 'Organization', id: 'org-unknown' });
   addEntry(odd, URNS.otherCoverage, {
     resourceType: 'Coverage',
     id: 'coverage-other',
     status: 'active',
-    beneficiary: { reference: 'Patient/member-omar' },
+    beneficiary: { reference: URNS.orphan },
     payor: [{ reference: 'Organization/org-meridian' }],
   });
   addEntry(odd, URNS.document, {
@@ -168,6 +189,7 @@ before(async () => {
     status: 'finished',
     subject: { reference: URNS.otherCoverage },
   });
+  declareSupportingInfo(odd, [URNS.condition, URNS.document, URNS.encounter]);
   oddClaimId = submitParts((await submit(odd)).json).claim.id;
 });
 
@@ -218,13 +240,17 @@ test('references are canonicalized: urns become durable Type/id references', asy
 
   // The stored Claim's supportingInfo reference is canonicalized too, so the
   // inquiry bundle is self-consistent: Claim -> Condition via the same id.
-  assert.equal(claim.supportingInfo[0].reference.reference, `Condition/${condition.id}`);
+  assert.equal(claim.supportingInfo[0].valueReference.reference, `Condition/${condition.id}`);
 });
 
 test('client-provided attachment ids are kept (Type/id references stay resolvable)', async () => {
   const bundle = buildSubmitBundle({ date: '2027-02-17' });
   claimEntry(bundle).supportingInfo = [
-    { sequence: 1, reference: { reference: 'Condition/my-condition' } },
+    {
+      sequence: 1,
+      category: SUPPORTING_INFO_CATEGORY,
+      valueReference: { reference: 'Condition/my-condition' },
+    },
   ];
   addEntry(bundle, URNS.condition, {
     resourceType: 'Condition',
@@ -237,7 +263,7 @@ test('client-provided attachment ids are kept (Type/id references stay resolvabl
   const condition = byType(inquiry, 'Condition')[0].resource;
   assert.equal(condition.id, 'my-condition');
   assert.equal(
-    inquiry.entry[0].resource.supportingInfo[0].reference.reference,
+    inquiry.entry[0].resource.supportingInfo[0].valueReference.reference,
     'Condition/my-condition',
   );
   // urn-addressable references inside the attachment are canonicalized too.
@@ -285,12 +311,15 @@ test('ClaimUpdate does not mutate attachments (even when the update bundle carri
 
   // Cancel the request; the update bundle also carries a NEW Condition entry.
   const update = buildSubmitBundle({ claimId: richClaimId, date: '2027-02-15' });
-  claimEntry(update).extension = [{ url: CERTIFICATION_TYPE, valueInteger: 3 }];
+  claimEntry(update).extension = [certificationType('3')];
   addEntry(update, URNS.condition, {
     resourceType: 'Condition',
     code: { coding: [{ system: 'http://hl7.org/fhir/sid/icd-10-cm', code: 'Z00.00' }] },
     subject: { reference: UUIDS.patient },
   });
+  // The new entry must be declared in the bundle (§spec-20) even though the
+  // update flow never persists it.
+  declareSupportingInfo(update, [URNS.condition]);
   const cancelled = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',

@@ -30,7 +30,7 @@ const rateLimit = (await import('../middleware/30-rate-limit.js')).default;
 const notFound = (await import('../middleware/80-not-found.js')).default;
 const mainErrors = (await import('../middleware/90-errors.js')).default;
 const fhirErrors = (await import('../fhir/middleware/90-errors.js')).default;
-const { buildSubmitBundle, MEMBER_ID_SYSTEM } = await import('./helpers.js');
+const { buildSubmitBundle, SUPPORTING_INFO_CATEGORY, UUIDS, MEMBER_ID_SYSTEM } = await import('./helpers.js');
 
 after(async () => {
   await rm(tmpRoot, { recursive: true, force: true });
@@ -145,14 +145,36 @@ test('fhir.js: extension builders and accessors', () => {
     url: fhir.EXTENSION_INFO_CANCELLED,
     valueBoolean: true,
   });
+  // §spec-69: the cancel marker URL is the modifierextension form ...
+  assert.equal(
+    fhir.EXTENSION_INFO_CANCELLED,
+    'http://hl7.org/fhir/us/davinci-pas/StructureDefinition/modifierextension-infoCancelled',
+  );
+  // ...and certificationType is a CodeableConcept coded from X12 1322.
   assert.deepEqual(fhir.certificationTypeExtension(3), {
     url: fhir.EXTENSION_CERTIFICATION_TYPE,
-    valueInteger: 3,
+    valueCodeableConcept: {
+      coding: [{ system: 'https://codesystem.x12.org/005010/1322', code: '3' }],
+    },
   });
+  assert.deepEqual(fhir.certificationTypeCodes({ extension: [fhir.certificationTypeExtension('I')] }), [
+    'I',
+  ]);
+  assert.deepEqual(fhir.certificationTypeCodes({}), []);
+  assert.deepEqual(
+    fhir.certificationTypeCodes({
+      extension: [{ url: fhir.EXTENSION_CERTIFICATION_TYPE, valueCodeableConcept: {} }],
+    }),
+    [],
+  );
 
   assert.equal(fhir.hasExtension({ extension: [review] }, fhir.EXTENSION_REVIEW_ACTION), true);
   assert.equal(fhir.hasExtension({}, fhir.EXTENSION_REVIEW_ACTION), false);
   assert.equal(fhir.hasExtension({ extension: 'nope' }, fhir.EXTENSION_REVIEW_ACTION), false);
+  // §spec-69: the cancel marker is looked up on modifierExtension.
+  assert.equal(fhir.hasModifierExtension({ modifierExtension: [fhir.infoCancelledExtension()] }, fhir.EXTENSION_INFO_CANCELLED), true);
+  assert.equal(fhir.hasModifierExtension({ extension: [fhir.infoCancelledExtension()] }, fhir.EXTENSION_INFO_CANCELLED), false);
+  assert.equal(fhir.hasModifierExtension({}, fhir.EXTENSION_INFO_CANCELLED), false);
   assert.equal(fhir.getExtension({ extension: [review] }, fhir.EXTENSION_REVIEW_ACTION), review);
   assert.equal(fhir.getExtension({}, fhir.EXTENSION_REVIEW_ACTION), undefined);
 
@@ -463,7 +485,7 @@ test('validate-bundle.js: structural rejections', () => {
         bundle.entry = bundle.entry.filter((entry) => entry.resource.resourceType !== 'Claim');
         return bundle;
       },
-      /exactly one Claim/,
+      /first Bundle entry must be the Claim/,
     ],
     [
       () => {
@@ -475,10 +497,293 @@ test('validate-bundle.js: structural rejections', () => {
       },
       /could not be resolved/,
     ],
+    // §spec-72: infoChanged valueCode is validated.
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry[0].resource.item[0].extension.push({
+          url: fhir.EXTENSION_INFO_CHANGED,
+          valueCode: 'replaced',
+        });
+        return bundle;
+      },
+      /infoChanged valueCode must be "changed" or "added"/,
+    ],
+    // §spec-69: infoCancelled is valueBoolean true, on modifierExtension only.
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry[0].resource.item[0].modifierExtension = [
+          { url: fhir.EXTENSION_INFO_CANCELLED, valueBoolean: false },
+        ];
+        return bundle;
+      },
+      /valueBoolean true/,
+    ],
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry[0].resource.item[0].extension.push(fhir.infoCancelledExtension());
+        return bundle;
+      },
+      /place it in modifierExtension/,
+    ],
+    // §spec-25: unknown modifierExtension URLs are rejected; unknown plain
+    // extensions are ignored (pinned in the positive test below).
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry[0].resource.item[0].modifierExtension = [
+          { url: 'http://example.org/fhir/StructureDefinition/extension-unknown', valueString: 'x' },
+        ];
+        return bundle;
+      },
+      /Unsupported modifierExtension/,
+    ],
+    // Extension container shapes.
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry[0].resource.extension = {};
+        return bundle;
+      },
+      /extension must be an array/,
+    ],
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry[0].resource.item[0].extension.push({ valueString: 'no url' });
+        return bundle;
+      },
+      /entries must have a url/,
+    ],
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry[0].resource.item[0].modifierExtension = 'nope';
+        return bundle;
+      },
+      /modifierExtension must be an array/,
+    ],
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry[0].resource.item[0].modifierExtension = [{ valueBoolean: true }];
+        return bundle;
+      },
+      /modifierExtension entries must have a url/,
+    ],
+    // §spec-23: itemTraceNumber is an Identifier with system+value.
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry[0].resource.item[0].extension.push({
+          url: fhir.EXTENSION_ITEM_TRACE_NUMBER,
+          valueIdentifier: { system: 'urn:trnorg:9012345678' },
+        });
+        return bundle;
+      },
+      /itemTraceNumber must be an Identifier/,
+    ],
+    // §spec-23 profile-claim: the TRN identifier is 1-2 Identifiers with
+    // system+value.
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry[0].resource.identifier.push(
+          { system: 'urn:trnorg:9012345678', value: 'TRN-2' },
+          { system: 'urn:trnorg:9012345678', value: 'TRN-3' },
+        );
+        return bundle;
+      },
+      /1-2 identifiers/,
+    ],
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry[0].resource.identifier[0] = 'TRN-1';
+        return bundle;
+      },
+      /must be an Identifier/,
+    ],
+    // Exactly one focal coverage, declared as a boolean.
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry[0].resource.insurance[0].focal = 'yes';
+        return bundle;
+      },
+      /focal must be declared/,
+    ],
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry[0].resource.insurance[0].focal = false;
+        return bundle;
+      },
+      /Exactly one Claim\.insurance entry must be focal/,
+    ],
+    // Item location: exactly one of locationCodeableConcept / locationReference.
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        delete bundle.entry[0].resource.item[0].locationCodeableConcept;
+        return bundle;
+      },
+      /exactly one of locationCodeableConcept or locationReference/,
+    ],
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry[0].resource.item[0].locationReference = { reference: 'Location/somewhere' };
+        return bundle;
+      },
+      /exactly one of locationCodeableConcept or locationReference/,
+    ],
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        const item = bundle.entry[0].resource.item[0];
+        delete item.locationCodeableConcept;
+        item.locationReference = {};
+        return bundle;
+      },
+      /Reference with a reference string/,
+    ],
+    // Profile-required item extensions.
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        const item = bundle.entry[0].resource.item[0];
+        item.extension = item.extension.filter(
+          (ext) => ext.url !== fhir.EXTENSION_SERVICE_ITEM_REQUEST_TYPE,
+        );
+        return bundle;
+      },
+      /serviceItemRequestType extension/,
+    ],
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        const item = bundle.entry[0].resource.item[0];
+        item.extension = item.extension.filter((ext) => ext.url !== fhir.EXTENSION_CERTIFICATION_TYPE);
+        return bundle;
+      },
+      /certificationType extension/,
+    ],
+    // §spec-65: a Claim/{id} related reference must be included in the bundle.
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry[0].resource.related = [{ claim: { reference: 'Claim/not-in-bundle' } }];
+        return bundle;
+      },
+      /must reference a Claim included in the bundle/,
+    ],
+    // §spec-14: the same Type/id under two fullUrls is the same resource twice.
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry.push({
+          fullUrl: 'urn:uuid:bbbbbbbb-0000-4000-8000-0000000000bb',
+          resource: { resourceType: 'Patient', id: 'member-alice' },
+        });
+        return bundle;
+      },
+      /appears more than once/,
+    ],
+    // Update-bundle Claim shape: at most two Claims, an update target is
+    // required, and the echoed Claim must BE the target.
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry.push(
+          { fullUrl: UUIDS.target, resource: { resourceType: 'Claim', id: 'extra-1' } },
+          { fullUrl: UUIDS.target2, resource: { resourceType: 'Claim', id: 'extra-2' } },
+        );
+        return bundle;
+      },
+      /at most two Claims/,
+    ],
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry.push({
+          fullUrl: UUIDS.target,
+          resource: { resourceType: 'Claim', id: 'echo' },
+        });
+        return bundle;
+      },
+      /Two Claims require an update target/,
+    ],
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        bundle.entry[0].resource.id = 'claim-target';
+        bundle.entry.push({
+          fullUrl: UUIDS.target,
+          resource: { resourceType: 'Claim', id: 'someone-else' },
+        });
+        return bundle;
+      },
+      /must be the claim being updated/,
+    ],
+    // §spec-20: clinical entries must be declared via supportingInfo — even
+    // when they are reachable through another attachment's reference.
+    [
+      () => {
+        const bundle = buildSubmitBundle();
+        const conditionUrn = 'urn:uuid:cccccccc-0000-4000-8000-0000000000c1';
+        const documentUrn = 'urn:uuid:dddddddd-0000-4000-8000-0000000000d1';
+        bundle.entry[0].resource.supportingInfo = [
+          {
+            sequence: 1,
+            category: SUPPORTING_INFO_CATEGORY,
+            valueReference: { reference: documentUrn },
+          },
+        ];
+        bundle.entry.push(
+          {
+            fullUrl: conditionUrn,
+            resource: { resourceType: 'Condition', subject: { reference: UUIDS.patient } },
+          },
+          {
+            fullUrl: documentUrn,
+            resource: {
+              resourceType: 'DocumentReference',
+              status: 'current',
+              context: [{ reference: conditionUrn }],
+            },
+          },
+        );
+        return bundle;
+      },
+      /must be declared in Claim\.supportingInfo/,
+    ],
   ];
   for (const [build, expected] of cases) {
     assert.throws(() => validateSubmitBundle(build()), expected, expected.toString());
   }
+});
+
+test('validate-bundle.js: valid optional extensions are accepted', () => {
+  const bundle = buildSubmitBundle();
+  const item = bundle.entry[0].resource.item[0];
+  // A well-formed itemTraceNumber passes the shape check...
+  item.extension.push({
+    url: fhir.EXTENSION_ITEM_TRACE_NUMBER,
+    valueIdentifier: { system: 'urn:trnorg:9012345678', value: 'TRN-XYZ' },
+  });
+  // ...unknown PLAIN extensions are ignored (§spec-25)...
+  item.extension.push({
+    url: 'http://example.org/fhir/StructureDefinition/extension-custom',
+    valueString: 'ignored',
+  });
+  // ...and a valid infoCancelled modifier extension passes.
+  item.modifierExtension = [fhir.infoCancelledExtension()];
+  const result = validateSubmitBundle(bundle);
+  assert.equal(result.isUpdate, false);
+  assert.equal(result.claim.resourceType, 'Claim');
 });
 
 test('validate-bundle.js: references resolve by fullUrl as well as Type/id', () => {

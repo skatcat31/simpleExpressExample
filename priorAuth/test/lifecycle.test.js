@@ -12,14 +12,17 @@ import {
   buildInquiryBundle,
   buildSubmitBundle,
   bootApp,
+  certificationType,
   demoTokens,
+  makeItem,
   request,
   submitParts,
 } from './helpers.js';
 
 const INFO_CHANGED = 'http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-infoChanged';
-const INFO_CANCELLED = 'http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-infoCancelled';
-const CERTIFICATION_TYPE = 'http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-certificationType';
+// §spec-69: the cancel marker is a MODIFIER extension.
+const INFO_CANCELLED =
+  'http://hl7.org/fhir/us/davinci-pas/StructureDefinition/modifierextension-infoCancelled';
 
 let env;
 let tokens;
@@ -43,7 +46,8 @@ function withItemExtension(bundle, extension) {
   const claimEntry = bundle.entry.find((entry) => entry.resource.resourceType === 'Claim');
   claimEntry.resource.item = claimEntry.resource.item.map((item) => ({
     ...item,
-    extension: [extension],
+    // Append: the profile-required item extensions stay in place.
+    extension: [...(item.extension ?? []), extension],
   }));
   return bundle;
 }
@@ -177,11 +181,7 @@ test('ClaimUpdate with infoCancelled cancels a single item', async () => {
   // Two-item claim: item 2 gets cancelled while item 1 stays reviewable.
   const bundle = buildSubmitBundle({ date: '2027-02-18', code: '93458' });
   const claimEntry = bundle.entry.find((entry) => entry.resource.resourceType === 'Claim');
-  claimEntry.resource.item.push({
-    sequence: 2,
-    productOrService: { coding: [{ system: 'http://www.ama-assn.org/go/cpt', code: '70551' }] },
-    servicedDate: '2027-02-18',
-  });
+  claimEntry.resource.item.push(makeItem({ sequence: 2, code: '70551', date: '2027-02-18' }));
   const submitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
@@ -196,10 +196,9 @@ test('ClaimUpdate with infoCancelled cancels a single item', async () => {
   cancelEntry.resource.item = [
     { ...cancelEntry.resource.item[0] },
     {
-      sequence: 2,
-      productOrService: { coding: [{ system: 'http://www.ama-assn.org/go/cpt', code: '70551' }] },
-      servicedDate: '2027-02-18',
-      extension: [{ url: INFO_CANCELLED, valueBoolean: true }],
+      ...makeItem({ sequence: 2, code: '70551', date: '2027-02-18' }),
+      // §spec-69: the cancel marker lives on modifierExtension.
+      modifierExtension: [{ url: INFO_CANCELLED, valueBoolean: true }],
     },
   ];
   const cancelled = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
@@ -231,7 +230,7 @@ test('ClaimUpdate with infoCancelled cancels a single item', async () => {
 test('ClaimUpdate with certificationType=3 cancels the whole request', async () => {
   const bundle = buildSubmitBundle({ claimId: claim.id, date: '2027-02-15', code: '70553' });
   const claimEntry = bundle.entry.find((entry) => entry.resource.resourceType === 'Claim');
-  claimEntry.resource.extension = [{ url: CERTIFICATION_TYPE, valueInteger: 3 }];
+  claimEntry.resource.extension = [certificationType('3')];
 
   const res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,

@@ -15,6 +15,7 @@ import {
   buildSubmitBundle,
   demoTokens,
   forgeToken,
+  makeItem,
   request,
   submitParts,
 } from './helpers.js';
@@ -22,7 +23,9 @@ import {
 const NPI_SYSTEM = 'http://hl7.org/fhir/us/core/StructureDefinition/us-core-npi';
 const CPT_SYSTEM = 'http://www.ama-assn.org/go/cpt';
 const INFO_CHANGED = 'http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-infoChanged';
-const INFO_CANCELLED = 'http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-infoCancelled';
+// §spec-69: the cancel marker is a MODIFIER extension.
+const INFO_CANCELLED =
+  'http://hl7.org/fhir/us/davinci-pas/StructureDefinition/modifierextension-infoCancelled';
 
 const env = await bootApp();
 after(() => env.cleanup());
@@ -36,7 +39,11 @@ function claimOf(bundle) {
 
 function withItemExtension(bundle, extension) {
   const claim = claimOf(bundle);
-  claim.item = claim.item.map((item) => ({ ...item, extension: [extension] }));
+  // Append: the profile-required item extensions stay in place.
+  claim.item = claim.item.map((item) => ({
+    ...item,
+    extension: [...(item.extension ?? []), extension],
+  }));
 }
 
 // --- search surfaces -------------------------------------------------------
@@ -324,11 +331,7 @@ test('ClaimUpdate: other office, lost response, cancelled/new/unknown items', as
 
   // Two-item claim for the item-level flows.
   const twoBundle = buildSubmitBundle({ date: '2027-02-15', code: '93458' });
-  claimOf(twoBundle).item.push({
-    sequence: 2,
-    productOrService: { coding: [{ system: CPT_SYSTEM, code: '70551' }] },
-    servicedDate: '2027-02-15',
-  });
+  claimOf(twoBundle).item.push(makeItem({ sequence: 2, code: '70551', date: '2027-02-15' }));
   const twoSubmitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
@@ -340,7 +343,10 @@ test('ClaimUpdate: other office, lost response, cancelled/new/unknown items', as
   // Cancel item 1.
   const cancelBundle = buildSubmitBundle({ claimId: twoId, date: '2027-02-15', code: '93458' });
   claimOf(cancelBundle).item = [
-    { ...claimOf(cancelBundle).item[0], extension: [{ url: INFO_CANCELLED, valueBoolean: true }] },
+    {
+      ...claimOf(cancelBundle).item[0],
+      modifierExtension: [{ url: INFO_CANCELLED, valueBoolean: true }],
+    },
   ];
   res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
@@ -351,7 +357,7 @@ test('ClaimUpdate: other office, lost response, cancelled/new/unknown items', as
 
   // A cancelled item cannot be modified.
   const modBundle = buildSubmitBundle({ claimId: twoId, date: '2027-02-15', code: '93458' });
-  claimOf(modBundle).item[0].extension = [{ url: INFO_CHANGED, valueCode: 'changed' }];
+  withItemExtension(modBundle, { url: INFO_CHANGED, valueCode: 'changed' });
   res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
@@ -362,13 +368,11 @@ test('ClaimUpdate: other office, lost response, cancelled/new/unknown items', as
 
   // infoChanged with a brand-new sequence appends it (kept sorted).
   const addBundle = buildSubmitBundle({ claimId: twoId, date: '2027-02-15', code: '93458' });
+  const newItem = makeItem({ sequence: 3, code: '80053', date: '2027-02-15' });
+  newItem.extension.push({ url: INFO_CHANGED, valueCode: 'changed' });
   claimOf(addBundle).item = [
     { ...claimOf(addBundle).item[0] },
-    {
-      sequence: 3,
-      productOrService: { coding: [{ system: CPT_SYSTEM, code: '80053' }] },
-      extension: [{ url: INFO_CHANGED, valueCode: 'changed' }],
-    },
+    newItem,
   ];
   res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
@@ -383,13 +387,9 @@ test('ClaimUpdate: other office, lost response, cancelled/new/unknown items', as
 
   // Cancelling an unknown sequence is refused.
   const unknownBundle = buildSubmitBundle({ claimId: twoId, date: '2027-02-15', code: '93458' });
-  claimOf(unknownBundle).item = [
-    {
-      sequence: 9,
-      productOrService: { coding: [{ system: CPT_SYSTEM, code: '93458' }] },
-      extension: [{ url: INFO_CANCELLED, valueBoolean: true }],
-    },
-  ];
+  const unknownItem = makeItem({ sequence: 9, code: '93458', date: '2027-02-15' });
+  unknownItem.modifierExtension = [{ url: INFO_CANCELLED, valueBoolean: true }];
+  claimOf(unknownBundle).item = [unknownItem];
   res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',

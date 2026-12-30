@@ -9,6 +9,7 @@ import {
   buildSubmitBundle,
   bootApp,
   demoTokens,
+  makeItem,
   request,
   submitParts,
 } from './helpers.js';
@@ -37,13 +38,7 @@ before(async () => {
 
   // A two-item claim (93458 + 70551 both resolve on the seeded plan).
   const bundle = buildSubmitBundle({ date: '2027-02-15', code: '93458' });
-  claimEntry(bundle).item.push({
-    sequence: 2,
-    productOrService: {
-      coding: [{ system: 'http://www.ama-assn.org/go/cpt', code: '70551' }],
-    },
-    servicedDate: '2027-02-15',
-  });
+  claimEntry(bundle).item.push(makeItem({ sequence: 2, code: '70551', date: '2027-02-15' }));
   const submitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',

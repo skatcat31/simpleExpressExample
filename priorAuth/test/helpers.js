@@ -105,12 +105,86 @@ export async function demoTokens(baseUrl) {
 
 export const MEMBER_ID_SYSTEM = 'http://example.org/fhir/member-id';
 
+// PAS extension URLs / X12 code systems used by the fixtures (mirrors
+// lib/fhir.js; kept literal here so tests stay readable).
+export const PAS_EXT = {
+  SERVICE_ITEM_REQUEST_TYPE:
+    'http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-serviceItemRequestType',
+  CERTIFICATION_TYPE:
+    'http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-certificationType',
+  INFO_CHANGED:
+    'http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-infoChanged',
+  // §spec-69: the cancel marker is a MODIFIER extension.
+  INFO_CANCELLED:
+    'http://hl7.org/fhir/us/davinci-pas/StructureDefinition/modifierextension-infoCancelled',
+};
+export const X12_CERT_SYSTEM = 'https://codesystem.x12.org/005010/1322';
+export const X12_REQUEST_TYPE_SYSTEM = 'https://codesystem.x12.org/005010/1525';
+export const TRN_SYSTEM = 'urn:trnorg:9012345678';
+
+// A fresh certificationType extension (I = Initial, 3 = Cancel, ...).
+export function certificationType(code) {
+  return {
+    url: PAS_EXT.CERTIFICATION_TYPE,
+    valueCodeableConcept: { coding: [{ system: X12_CERT_SYSTEM, code: String(code) }] },
+  };
+}
+
+// A profile-conforming Claim.item (PAS profile-claim: category, location,
+// and the serviceItemRequestType/certificationType extensions are required).
+export function makeItem({ sequence = 1, code = '93458', date = '2027-02-15', extensions = [] } = {}) {
+  return {
+    sequence,
+    category: {
+      coding: [{ system: 'https://codesystem.x12.org/005010/1365', code: '3', display: 'Consultation' }],
+    },
+    productOrService: {
+      coding: [{ system: 'http://www.ama-assn.org/go/cpt', code }],
+    },
+    locationCodeableConcept: {
+      coding: [
+        {
+          system: 'https://www.cms.gov/Medicare/Coding/place-of-service-codes/Place_of_Service_Code_Set',
+          code: '11',
+          display: 'Office',
+        },
+      ],
+    },
+    extension: [
+      {
+        url: PAS_EXT.SERVICE_ITEM_REQUEST_TYPE,
+        valueCodeableConcept: {
+          coding: [{ system: X12_REQUEST_TYPE_SYSTEM, code: 'SC', display: 'Specialty Care Review' }],
+        },
+      },
+      certificationType('I'),
+      ...extensions,
+    ],
+    servicedDate: date,
+  };
+}
+
 export const UUIDS = {
   patient: 'urn:uuid:11111111-1111-4111-8111-111111111111',
   insurer: 'urn:uuid:22222222-2222-4222-8222-222222222222',
   practitioner: 'urn:uuid:33333333-3333-4333-8333-333333333333',
   coverage: 'urn:uuid:44444444-4444-4444-8444-444444444444',
   claim: 'urn:uuid:55555555-5555-4555-8555-555555555555',
+  // Extra urns for update bundles: the echoed (target) Claim entries the IG's
+  // Claim.related form requires (§spec-65).
+  target: 'urn:uuid:66666666-6666-4666-8666-666666666666',
+  target2: 'urn:uuid:88888888-8888-4888-8888-888888888888',
+};
+
+// Claim.supportingInfo.category for attachment-style supporting resources
+// (PAS PASTempCodes; the IG example uses "additionalInformation").
+export const SUPPORTING_INFO_CATEGORY = {
+  coding: [
+    {
+      system: 'http://hl7.org/fhir/us/davinci-pas/CodeSystem/PASTempCodes',
+      code: 'additionalInformation',
+    },
+  ],
 };
 
 export const MEMBER_VALUES = {
@@ -128,9 +202,12 @@ export function buildSubmitBundle(options = {}) {
     code = '93458',
     date = '2027-02-15',
     claimId,
+    trn = `TRN-${randomBytes(4).toString('hex')}`,
+    item,
   } = options;
   const claim = {
     resourceType: 'Claim',
+    identifier: [{ system: TRN_SYSTEM, value: trn }],
     status: 'active',
     use: 'preauthorization',
     type: {
@@ -145,25 +222,19 @@ export function buildSubmitBundle(options = {}) {
     created: new Date().toISOString(),
     billablePeriod: { start: date, end: date },
     insurance: [
-      { sequence: 1, coverage: { reference: `Coverage/coverage-${memberId}` } },
+      { sequence: 1, focal: true, coverage: { reference: `Coverage/coverage-${memberId}` } },
     ],
-    item: [
-      {
-        sequence: 1,
-        productOrService: {
-          coding: [{ system: 'http://www.ama-assn.org/go/cpt', code }],
-        },
-        servicedDate: date,
-      },
-    ],
+    item: [item ?? makeItem({ code, date })],
   };
   if (claimId !== undefined) {
     claim.id = claimId;
   }
+  // §spec-12: the Claim is the FIRST entry; supporting resources follow.
   return {
     resourceType: 'Bundle',
     type: 'collection',
     entry: [
+      { fullUrl: UUIDS.claim, resource: claim },
       {
         fullUrl: UUIDS.patient,
         resource: {
@@ -175,7 +246,10 @@ export function buildSubmitBundle(options = {}) {
       { fullUrl: UUIDS.insurer, resource: { resourceType: 'Organization', id: payer } },
       {
         fullUrl: UUIDS.practitioner,
-        resource: { resourceType: 'Practitioner', id: practitioner },
+        resource: {
+          resourceType: 'Practitioner',
+          id: practitioner,
+        },
       },
       {
         fullUrl: UUIDS.coverage,
@@ -188,7 +262,6 @@ export function buildSubmitBundle(options = {}) {
           identifier: [{ system: MEMBER_ID_SYSTEM, value: memberValue }],
         },
       },
-      { fullUrl: UUIDS.claim, resource: claim },
     ],
   };
 }

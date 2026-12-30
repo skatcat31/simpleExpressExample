@@ -110,15 +110,41 @@ for the account's identity links (`practitioner` + `office` for providers,
 
 ### 2. Submit a prior authorization
 
-`POST /fhir/R4/Claim/$submit` takes a Bundle (type `collection`) containing the
-`Claim` plus its supporting resources. The server re-verifies every claimed
-link against the store — claims are hints, the store is truth:
+`POST /fhir/R4/Claim/$submit` takes a Bundle (type `collection`) whose FIRST
+entry is the `Claim` (§spec-12), followed by its supporting resources. The
+bundle is validated against the PAS submission shape before any business
+checks: profile-required elements must be present, every reference must
+resolve within the bundle, and no entry may be orphaned (§spec-13/14/18/20).
+The server then re-verifies every claimed link against the store — claims are
+hints, the store is truth:
 
 ```bash
 curl -s -X POST http://localhost:3000/fhir/R4/Claim/$submit \
   -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{
   "resourceType": "Bundle", "type": "collection",
   "entry": [
+    { "fullUrl": "urn:uuid:55555555-5555-4555-8555-555555555555",
+      "resource": { "resourceType": "Claim", "status": "active", "use": "preauthorization",
+        "identifier": [{ "system": "urn:trnorg:9012345678", "value": "TRN-0001" }],
+        "type": { "coding": [{ "system": "http://terminology.hl7.org/CodeSystem/claim-type", "code": "professional" }] },
+        "priority": { "coding": [{ "system": "http://terminology.hl7.org/CodeSystem/process-priority", "code": "normal" }] },
+        "patient": { "reference": "Patient/member-alice" },
+        "insurer": { "reference": "Organization/org-meridian" },
+        "provider": { "reference": "Practitioner/prov-foster" },
+        "created": "2027-01-15T10:00:00Z",
+        "billablePeriod": { "start": "2027-02-15", "end": "2027-02-15" },
+        "insurance": [{ "sequence": 1, "focal": true, "coverage": { "reference": "Coverage/coverage-member-alice" } }],
+        "item": [{ "sequence": 1,
+          "category": { "coding": [{ "system": "https://codesystem.x12.org/005010/1365", "code": "3", "display": "Consultation" }] },
+          "productOrService": { "coding": [{ "system": "http://www.ama-assn.org/go/cpt", "code": "93458" }] },
+          "locationCodeableConcept": { "coding": [{ "system": "https://www.cms.gov/Medicare/Coding/place-of-service-codes/Place_of_Service_Code_Set", "code": "11", "display": "Office" }] },
+          "extension": [
+            { "url": "http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-serviceItemRequestType",
+              "valueCodeableConcept": { "coding": [{ "system": "https://codesystem.x12.org/005010/1525", "code": "SC", "display": "Specialty Care Review" }] } },
+            { "url": "http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-certificationType",
+              "valueCodeableConcept": { "coding": [{ "system": "https://codesystem.x12.org/005010/1322", "code": "I", "display": "Initial" }] } }
+          ],
+          "servicedDate": "2027-02-15" }] } },
     { "fullUrl": "urn:uuid:11111111-1111-4111-8111-111111111111",
       "resource": { "resourceType": "Patient", "id": "member-alice",
         "identifier": [{ "system": "http://example.org/fhir/member-id", "value": "MB-MER-0001" }] } },
@@ -130,25 +156,17 @@ curl -s -X POST http://localhost:3000/fhir/R4/Claim/$submit \
       "resource": { "resourceType": "Coverage", "id": "coverage-member-alice", "status": "active",
         "beneficiary": { "reference": "Patient/member-alice" },
         "payor": [{ "reference": "Organization/org-meridian" }],
-        "identifier": [{ "system": "http://example.org/fhir/member-id", "value": "MB-MER-0001" }] } },
-    { "fullUrl": "urn:uuid:55555555-5555-4555-8555-555555555555",
-      "resource": { "resourceType": "Claim", "status": "active", "use": "preauthorization",
-        "type": { "coding": [{ "system": "http://terminology.hl7.org/CodeSystem/claim-type", "code": "professional" }] },
-        "priority": { "coding": [{ "system": "http://terminology.hl7.org/CodeSystem/process-priority", "code": "normal" }] },
-        "patient": { "reference": "Patient/member-alice" },
-        "insurer": { "reference": "Organization/org-meridian" },
-        "provider": { "reference": "Practitioner/prov-foster" },
-        "created": "2027-01-15T10:00:00Z",
-        "billablePeriod": { "start": "2027-02-15", "end": "2027-02-15" },
-        "insurance": [{ "sequence": 1, "coverage": { "reference": "Coverage/coverage-member-alice" } }],
-        "item": [{ "sequence": 1,
-          "productOrService": { "coding": [{ "system": "http://www.ama-assn.org/go/cpt", "code": "93458" }] },
-          "servicedDate": "2027-02-15" }] } }
+        "identifier": [{ "system": "http://example.org/fhir/member-id", "value": "MB-MER-0001" }] } }
   ]}'
 ```
 
 What gets verified (any failure → `400` OperationOutcome with `diagnostics`):
 
+- the bundle conforms to the PAS submission shape: first entry is the Claim,
+  profile-required elements are present (Claim identifier/TRN, focal coverage,
+  item category + location + request-type/certification extensions), every
+  reference resolves in-bundle, and clinical entries are declared through
+  `Claim.supportingInfo` (§spec-12/13/14/18/20/23/25);
 - the token's practitioner/office links exist and are **active** (store, not token);
 - the member identifier resolves to a member record, and the office↔plan and
   member↔pay-span links hold;
@@ -205,10 +223,11 @@ time (see the deviations note).
 ### 5. Update (ClaimUpdate transaction)
 
 Re-submit `$submit` targeting the original claim — either by carrying its
-`Claim.id` or through a `Claim.related` entry naming it (the IG pattern).
-Items carry PAS extensions (`infoChanged` / `infoCancelled`, or
-`certificationType=3` to cancel the whole request). Updates answer `200`.
-Denied/cancelled claims cannot be updated (`409`).
+`Claim.id` or through a `Claim.related` entry naming it (the IG pattern, which
+also requires the target Claim to be included in the bundle). Items carry PAS
+extensions (`infoChanged` / `infoCancelled`, or `certificationType=3` to
+cancel the whole request). Updates answer `200`. Denied/cancelled claims
+cannot be updated (`409`).
 
 Updates are bound to the **stored** claim: the bundle's patient/insurer must
 match the claim's member/payer, and changed items are re-validated against the
@@ -437,12 +456,18 @@ PA_ENC_KEY=<old> PA_NEW_KEY=<new> DATA_DIR=... npm run rotate-key [-- --dry-run]
   reason to withdraw a request, and neither PAS nor X12 278 conditions
   cancellation on coverage validity. Item updates keep full coverage
   validation against the stored claim.
-- **Update targeting: `Claim.id` or `Claim.related`.** ClaimUpdates identify
-  the target claim either by carrying its `Claim.id` or — the IG pattern —
-  through a `Claim.related` entry whose `claim` reference names the original
-  request (`Claim/{id}`, or a `urn:uuid` resolving to a Claim in the bundle).
-  When both forms appear they must agree; conflicting related targets are
-  rejected. `Claim.related` relationship codes are permissive (not validated).
+- **Update targeting: `Claim.id` or `Claim.related`.** The IG pattern (§spec-65)
+  names the target through a `Claim.related` entry whose `claim` reference must
+  resolve to a Claim **included in the bundle** — both the `Claim/{id}` and the
+  `urn:uuid` forms. This example additionally accepts the `Claim.id` form (the
+  payload Claim carries the target's id, no `related` needed) as a documented
+  deviation. When both forms appear they must agree; duplicate related entries
+  naming the same target are tolerated (profile-claim-update caps `related` at
+  1). Because the `Claim.id` form's payload and the echoed target legitimately
+  share the target id, Claims are exempt from the §spec-14 duplicate-resource
+  check; the Claim-specific rules (at most two Claims, the echo must BE the
+  target) police that shape instead. `Claim.related` relationship codes are
+  permissive (not validated).
 - **Supporting resources are persisted as attachments.** The IG bundles carry
   supporting resources alongside the Claim; this example additionally
   *persists* the clinical ones (DocumentReference, Condition,

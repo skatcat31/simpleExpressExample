@@ -10,13 +10,12 @@ import {
   UUIDS,
   buildSubmitBundle,
   bootApp,
+  certificationType,
   demoTokens,
   request,
   submitParts,
 } from './helpers.js';
 
-const CERTIFICATION_TYPE =
-  'http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-certificationType';
 const INFO_CHANGED =
   'http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-infoChanged';
 
@@ -31,9 +30,22 @@ function withItemExtension(bundle, extension) {
   return bundle;
 }
 
+// The IG's ClaimUpdate shape (§spec-65): the target Claim is INCLUDED in the
+// bundle alongside the update. The echoed copy is a minimal identity stub —
+// the stored copy is the authoritative, already-validated resource (a
+// documented example simplification).
+function withTargetEcho(bundle, targetId, fullUrl = UUIDS.target) {
+  bundle.entry.push({
+    fullUrl,
+    resource: { resourceType: 'Claim', id: targetId },
+  });
+  return bundle;
+}
+
 // A related-form update bundle: the payload Claim carries no id; the target
-// is named through Claim.related. The item is changed to another product of
-// the same plan (70553) and marked infoChanged.
+// is named through Claim.related (and echoed as a second Claim entry). The
+// item is changed to another product of the same plan (70553) and marked
+// infoChanged.
 function relatedUpdateBundle(options = {}) {
   const { targetId, relationship = true } = options;
   const bundle = buildSubmitBundle({ date: '2027-02-15', code: '93458' });
@@ -54,6 +66,7 @@ function relatedUpdateBundle(options = {}) {
   claim.related = [entry];
   withItemExtension(bundle, { url: INFO_CHANGED, valueCode: 'changed' });
   claim.item[0].productOrService.coding[0].code = '70553';
+  withTargetEcho(bundle, targetId);
   return bundle;
 }
 
@@ -160,6 +173,9 @@ test('both forms present: agreeing ids proceed, disagreeing ids are 400', async 
 test('related form: conflicting related targets are rejected', async () => {
   const bundle = relatedUpdateBundle({ targetId: claimId });
   claimEntry(bundle).related.push({ claim: { reference: `Claim/${otherOfficeClaimId}` } });
+  // The second target is echoed too, so the conflict check (not the
+  // include-in-bundle check) is what rejects the bundle.
+  withTargetEcho(bundle, otherOfficeClaimId, UUIDS.target2);
   const res = await submitUpdate(bundle);
   assert.equal(res.status, 400);
   assert.match(res.json.issue[0].diagnostics, /conflicting Claim targets/);
@@ -208,6 +224,7 @@ test('malformed related entries are rejected', async () => {
 test('the related form still requires an update extension', async () => {
   const bundle = buildSubmitBundle({ date: '2027-02-15', code: '93458' });
   claimEntry(bundle).related = [{ claim: { reference: `Claim/${claimId}` } }];
+  withTargetEcho(bundle, claimId);
   // No infoChanged/infoCancelled/certificationType anywhere.
   const res = await submitUpdate(bundle);
   assert.equal(res.status, 400);
@@ -238,7 +255,8 @@ test('the related form cancels through certificationType=3', async () => {
 
   const cancel = buildSubmitBundle({ date: '2027-02-18', code: '93458' });
   claimEntry(cancel).related = [{ claim: { reference: `Claim/${targetId}` } }];
-  claimEntry(cancel).extension = [{ url: CERTIFICATION_TYPE, valueInteger: 3 }];
+  claimEntry(cancel).extension = [certificationType('3')];
+  withTargetEcho(cancel, targetId);
   const res = await submitUpdate(cancel);
   assert.equal(res.status, 200);
   assert.equal(submitParts(res.json).response.status, 'cancelled');

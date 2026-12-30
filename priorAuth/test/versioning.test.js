@@ -9,14 +9,13 @@ import { before, test } from 'node:test';
 import {
   buildSubmitBundle,
   bootApp,
+  certificationType,
   demoTokens,
   request,
   submitParts,
 } from './helpers.js';
 
 const INFO_CHANGED = 'http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-infoChanged';
-const CERTIFICATION_TYPE =
-  'http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-certificationType';
 
 let env;
 let tokens;
@@ -27,7 +26,8 @@ function withItemExtension(bundle, extension) {
   const claimEntry = bundle.entry.find((entry) => entry.resource.resourceType === 'Claim');
   claimEntry.resource.item = claimEntry.resource.item.map((item) => ({
     ...item,
-    extension: [extension],
+    // Append: the profile-required item extensions stay in place.
+    extension: [...(item.extension ?? []), extension],
   }));
   return bundle;
 }
@@ -173,7 +173,7 @@ test('lifecycle conflicts (409) take precedence over precondition failures (412)
   const cancelBundle = buildSubmitBundle({ claimId, date: '2027-02-15', code: '93458' });
   cancelBundle.entry
     .find((entry) => entry.resource.resourceType === 'Claim')
-    .resource.extension = [{ url: CERTIFICATION_TYPE, valueInteger: 3 }];
+    .resource.extension = [certificationType('3')];
   const cancelled = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',

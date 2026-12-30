@@ -1,28 +1,46 @@
-// Structural validation of PAS request bundles ($submit / $inquiry).
+// Structural + profile validation of PAS request bundles ($submit / $inquiry).
 //
-// Rules follow the Da Vinci PAS IG request-bundle expectations, simplified
-// for the example and documented in README:
-//   - Bundle type must be "collection";
-//   - every entry needs a unique urn:uuid: fullUrl and a whitelisted
-//     resourceType (unknown *elements* inside resources are ignored, per
-//     FHIR §spec-25 — unknown resource *types* are rejected);
-//   - exactly one Claim, with use=preauthorization (required pattern),
-//     status=active, and the R4-required elements present and well-formed;
-//   - item sequences unique; supportingInfo sequences unique;
-//   - every Reference inside the Claim resolves within the bundle (by
-//     fullUrl or ResourceType/id);
+// Rules follow the Da Vinci PAS IG v2.2.1 request-bundle expectations (rule
+// ids §spec-NN refer to conformance-matrix.md); simplifications for the
+// example are documented in README:
+//   - Bundle type must be "collection"; JSON encoding only (§spec-11);
+//   - every entry needs a unique urn:uuid: fullUrl (§spec-16, stricter) and
+//     a whitelisted resourceType (unknown resource *types* are rejected);
+//   - the first entry is the Claim (§spec-12) and complies with the PAS
+//     profile-claim / profile-claim-update required elements (§spec-23):
+//     TRN identifier 1..2, focal insurance, per-item category + location +
+//     serviceItemRequestType/certificationType extensions, supportingInfo
+//     categories, unique sequences;
+//   - each unique resource instance appears at most once (§spec-14);
+//   - full transitive reference traversal: every reference from every entry
+//     resolves within the bundle, and every entry is reachable from the
+//     Claim (§spec-13/18/67); attachment-type entries must be declared via
+//     Claim.supportingInfo.valueReference (§spec-20);
+//   - PAS extension shapes are enforced and unknown modifierExtensions are
+//     rejected (§spec-25/69/70/72);
 //   - ClaimUpdate flows (Claim.id present, or a Claim.related entry naming
 //     the target claim) must carry at least one update extension:
-//     certificationType=3 (cancel request), infoCancelled, or infoChanged.
+//     certificationType=3 (cancel request), infoCancelled, or infoChanged;
+//     the related form must include the target Claim in the bundle
+//     (§spec-65 — the Claim.id form names the target by id alone, a
+//     documented example simplification).
+//
+// Terminology bindings (X12 value sets) are NOT validated: they are not
+// expandable offline and the example ships no terminology service
+// (documented deviation). Value SHAPES are enforced.
 
 import { HttpError } from './errors.js';
 import {
   ALLOWED_BUNDLE_RESOURCE_TYPES,
+  ATTACHMENT_RESOURCE_TYPES,
   EXTENSION_CERTIFICATION_TYPE,
   EXTENSION_INFO_CANCELLED,
   EXTENSION_INFO_CHANGED,
-  getExtension,
+  EXTENSION_ITEM_TRACE_NUMBER,
+  EXTENSION_SERVICE_ITEM_REQUEST_TYPE,
+  certificationTypeCodes,
   hasExtension,
+  hasModifierExtension,
 } from './fhir.js';
 
 const ID_RE = /^[A-Za-z0-9-.]{1,64}$/;
@@ -30,6 +48,11 @@ const FULLURL_RE = /^urn:uuid:[0-9a-fA-F-]{36}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const DATETIME_RE =
   /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/;
+// PASInformationChangeMode (§spec-72): added/modified/cancelled deltas all
+// use "changed"; the value set also admits "added".
+const INFO_CHANGED_CODES = new Set(['changed', 'added']);
+// §spec-25: the PAS IG defines exactly one modifier extension for claims.
+const KNOWN_MODIFIER_EXTENSIONS = new Set([EXTENSION_INFO_CANCELLED]);
 
 function bad(diagnostics, expression, issueCode = 'invalid') {
   throw new HttpError(400, diagnostics, { issueCode, expression: [expression] });
@@ -63,6 +86,83 @@ function requireReference(value, field, expression) {
   return value.reference;
 }
 
+// --- extension shapes (§spec-25/69/70/72) ---------------------------------
+
+function validateExtensionShape(ext, expression) {
+  switch (ext.url) {
+    case EXTENSION_INFO_CHANGED:
+      if (!INFO_CHANGED_CODES.has(ext.valueCode)) {
+        bad(
+          'infoChanged valueCode must be "changed" or "added" (PAS §spec-72)',
+          expression,
+        );
+      }
+      break;
+    case EXTENSION_INFO_CANCELLED:
+      if (ext.valueBoolean !== true) {
+        bad('infoCancelled must have valueBoolean true (PAS §spec-69)', expression);
+      }
+      break;
+    case EXTENSION_CERTIFICATION_TYPE:
+    case EXTENSION_SERVICE_ITEM_REQUEST_TYPE:
+      // CodeableConcept (X12 1322 / X12 1525); codes are not terminology-
+      // validated offline — shape only.
+      requireCodeableConcept(
+        ext.valueCodeableConcept,
+        `${ext.url.split('/').pop()} value`,
+        expression,
+      );
+      break;
+    case EXTENSION_ITEM_TRACE_NUMBER:
+      if (
+        !isPlainObject(ext.valueIdentifier) ||
+        typeof ext.valueIdentifier.system !== 'string' ||
+        typeof ext.valueIdentifier.value !== 'string'
+      ) {
+        bad('itemTraceNumber must be an Identifier with system and value', expression);
+      }
+      break;
+    default:
+      // Unknown non-modifier extensions are ignored (§spec-25).
+      break;
+  }
+}
+
+function validateExtensions(element, expression) {
+  if (element.extension !== undefined && !Array.isArray(element.extension)) {
+    bad(`${expression}.extension must be an array`, expression);
+  }
+  for (const ext of element.extension ?? []) {
+    if (!isPlainObject(ext) || typeof ext.url !== 'string') {
+      bad(`${expression}.extension entries must have a url`, expression);
+    }
+    if (ext.url === EXTENSION_INFO_CANCELLED) {
+      bad(
+        'infoCancelled is a modifier extension: place it in modifierExtension (PAS §spec-69)',
+        expression,
+      );
+    }
+    validateExtensionShape(ext, `${expression}.extension`);
+  }
+  if (element.modifierExtension !== undefined && !Array.isArray(element.modifierExtension)) {
+    bad(`${expression}.modifierExtension must be an array`, expression);
+  }
+  for (const ext of element.modifierExtension ?? []) {
+    if (!isPlainObject(ext) || typeof ext.url !== 'string') {
+      bad(`${expression}.modifierExtension entries must have a url`, expression);
+    }
+    if (!KNOWN_MODIFIER_EXTENSIONS.has(ext.url)) {
+      bad(
+        `Unsupported modifierExtension ${ext.url} — the PAS IG defines only modifierextension-infoCancelled (§spec-25)`,
+        expression,
+      );
+    }
+    validateExtensionShape(ext, `${expression}.modifierExtension`);
+  }
+}
+
+// --- entries (§spec-12/14/16) ----------------------------------------------
+
 function validateEntry(entry, index) {
   if (!isPlainObject(entry)) {
     bad(`Bundle.entry[${index}] must be an object`, `Bundle.entry[${index}]`);
@@ -89,6 +189,124 @@ function validateEntry(entry, index) {
   return resource;
 }
 
+// --- the Claim (profile-claim / profile-claim-update, §spec-12/23) ---------
+
+function validateIdentifier(claim) {
+  if (
+    !Array.isArray(claim.identifier) ||
+    claim.identifier.length < 1 ||
+    claim.identifier.length > 2
+  ) {
+    bad('Claim must carry 1-2 identifiers (the TRN; PAS profile-claim)', 'Claim.identifier', 'required');
+  }
+  claim.identifier.forEach((identifier, index) => {
+    const expression = `Claim.identifier[${index}]`;
+    if (!isPlainObject(identifier)) {
+      bad(`${expression} must be an Identifier`, expression);
+    }
+    requireString(identifier.system, 'Claim.identifier[].system', `${expression}.system`);
+    requireString(identifier.value, 'Claim.identifier[].value', `${expression}.value`);
+  });
+}
+
+function validateInsurance(claim) {
+  if (!Array.isArray(claim.insurance) || claim.insurance.length === 0) {
+    bad('Claim.insurance must contain at least one coverage', 'Claim.insurance', 'required');
+  }
+  claim.insurance.forEach((insurance, index) => {
+    const expression = `Claim.insurance[${index}]`;
+    if (!Number.isInteger(insurance?.sequence) || insurance.sequence < 1) {
+      bad('Claim.insurance[].sequence must be a positive integer', `${expression}.sequence`);
+    }
+    if (typeof insurance?.focal !== 'boolean') {
+      bad(
+        'Claim.insurance[].focal must be declared (exactly one coverage is focal)',
+        `${expression}.focal`,
+      );
+    }
+    requireReference(insurance?.coverage, 'Claim.insurance[].coverage', `${expression}.coverage`);
+  });
+  if (claim.insurance.filter((insurance) => insurance.focal === true).length !== 1) {
+    bad('Exactly one Claim.insurance entry must be focal', 'Claim.insurance', 'invariant');
+  }
+}
+
+function validateItem(item, index) {
+  const expression = `Claim.item[${index}]`;
+  requireCodeableConcept(item?.productOrService, 'Claim.item[].productOrService', `${expression}.productOrService`);
+  requireCodeableConcept(item?.category, 'Claim.item[].category', `${expression}.category`);
+  // location[x]: exactly one of the CodeableConcept / Reference choices.
+  const hasLocationCode = item.locationCodeableConcept !== undefined;
+  const hasLocationRef = item.locationReference !== undefined;
+  if (hasLocationCode === hasLocationRef) {
+    bad(
+      'Claim.item must carry exactly one of locationCodeableConcept or locationReference',
+      expression,
+    );
+  }
+  if (hasLocationCode) {
+    requireCodeableConcept(
+      item.locationCodeableConcept,
+      'Claim.item[].locationCodeableConcept',
+      `${expression}.locationCodeableConcept`,
+    );
+  } else {
+    requireReference(item.locationReference, 'Claim.item[].locationReference', `${expression}.locationReference`);
+  }
+  if (
+    item.servicedDate !== undefined &&
+    (typeof item.servicedDate !== 'string' || !DATE_RE.test(item.servicedDate))
+  ) {
+    bad('Claim.item[].servicedDate must be a valid FHIR date', `${expression}.servicedDate`);
+  }
+  if (item.servicedPeriod !== undefined) {
+    if (!isPlainObject(item.servicedPeriod) || !DATE_RE.test(item.servicedPeriod.start ?? '')) {
+      bad(
+        'Claim.item[].servicedPeriod must be a Period with a start date',
+        `${expression}.servicedPeriod`,
+      );
+    }
+  }
+  // The PAS item profile requires both extensions on every service line
+  // (profile-claim / profile-claim-update: item.extension min 2).
+  const extensions = Array.isArray(item.extension) ? item.extension : [];
+  if (!extensions.some((ext) => ext?.url === EXTENSION_SERVICE_ITEM_REQUEST_TYPE)) {
+    bad(
+      'Claim.item must carry the serviceItemRequestType extension (PAS profile)',
+      expression,
+      'required',
+    );
+  }
+  if (!extensions.some((ext) => ext?.url === EXTENSION_CERTIFICATION_TYPE)) {
+    bad('Claim.item must carry the certificationType extension (PAS profile)', expression, 'required');
+  }
+  validateExtensions(item, expression);
+}
+
+function validateSupportingInfo(claim) {
+  const infos = claim.supportingInfo ?? [];
+  // Pass 1: sequence structure (positive, unique) for every entry before any
+  // element checks, so sequence diagnostics win over element shapes.
+  const infoSequences = new Set();
+  for (const info of infos) {
+    if (!Number.isInteger(info?.sequence) || info.sequence < 1) {
+      bad('Claim.supportingInfo[].sequence must be a positive integer', 'Claim.supportingInfo');
+    }
+    if (infoSequences.has(info.sequence)) {
+      bad(`Duplicate Claim.supportingInfo sequence ${info.sequence}`, 'Claim.supportingInfo');
+    }
+    infoSequences.add(info.sequence);
+  }
+  // Pass 2: the profile-required elements (category, valueReference, shapes).
+  for (const [index, info] of infos.entries()) {
+    requireCodeableConcept(info?.category, 'Claim.supportingInfo[].category', `Claim.supportingInfo[${index}].category`);
+    if (info.valueReference !== undefined) {
+      requireReference(info.valueReference, 'Claim.supportingInfo[].valueReference', `Claim.supportingInfo[${index}].valueReference`);
+    }
+    validateExtensions(info, `Claim.supportingInfo[${index}]`);
+  }
+}
+
 function validateClaim(claim) {
   if (claim.use !== 'preauthorization') {
     bad('Claim.use must be "preauthorization" for prior authorization', 'Claim.use', 'required');
@@ -107,15 +325,19 @@ function validateClaim(claim) {
   requireReference(claim.provider, 'Claim.provider', 'Claim.provider');
   requireReference(claim.insurer, 'Claim.insurer', 'Claim.insurer');
 
-  if (!Array.isArray(claim.insurance) || claim.insurance.length === 0) {
-    bad('Claim.insurance must contain at least one coverage', 'Claim.insurance', 'required');
+  validateIdentifier(claim);
+  validateInsurance(claim);
+
+  // billablePeriod.start: required by this example as the service-date
+  // fallback for items without dates (the PAS profiles leave it optional —
+  // relaxing this to conf-14 semantics is tracked in the conformance plan).
+  if (!isPlainObject(claim.billablePeriod) || !DATE_RE.test(claim.billablePeriod.start ?? '')) {
+    bad(
+      'Claim.billablePeriod.start is required (a date, or use it as the service-date fallback)',
+      'Claim.billablePeriod.start',
+      'required',
+    );
   }
-  claim.insurance.forEach((insurance, index) => {
-    if (!Number.isInteger(insurance?.sequence) || insurance.sequence < 1) {
-      bad('Claim.insurance[].sequence must be a positive integer', `Claim.insurance[${index}].sequence`);
-    }
-    requireReference(insurance?.coverage, 'Claim.insurance[].coverage', `Claim.insurance[${index}].coverage`);
-  });
 
   if (!Array.isArray(claim.item) || claim.item.length === 0) {
     bad('Claim.item must contain at least one service line', 'Claim.item', 'required');
@@ -129,44 +351,16 @@ function validateClaim(claim) {
       bad(`Duplicate Claim.item sequence ${item.sequence}`, `Claim.item[${index}].sequence`);
     }
     sequences.add(item.sequence);
-    requireCodeableConcept(item?.productOrService, 'Claim.item[].productOrService', `Claim.item[${index}].productOrService`);
-    if (
-      item.servicedDate !== undefined &&
-      (typeof item.servicedDate !== 'string' || !DATE_RE.test(item.servicedDate))
-    ) {
-      bad('Claim.item[].servicedDate must be a valid FHIR date', `Claim.item[${index}].servicedDate`);
-    }
-    if (item.servicedPeriod !== undefined) {
-      if (!isPlainObject(item.servicedPeriod) || !DATE_RE.test(item.servicedPeriod.start ?? '')) {
-        bad(
-          'Claim.item[].servicedPeriod must be a Period with a start date',
-          `Claim.item[${index}].servicedPeriod`,
-        );
-      }
-    }
+    validateItem(item, index);
   });
 
-  if (!isPlainObject(claim.billablePeriod) || !DATE_RE.test(claim.billablePeriod.start ?? '')) {
-    bad(
-      'Claim.billablePeriod.start is required (a date, or use it as the service-date fallback)',
-      'Claim.billablePeriod.start',
-      'required',
-    );
-  }
-
-  const infoSequences = new Set();
-  for (const info of claim.supportingInfo ?? []) {
-    if (!Number.isInteger(info?.sequence) || info.sequence < 1) {
-      bad('Claim.supportingInfo[].sequence must be a positive integer', 'Claim.supportingInfo');
-    }
-    if (infoSequences.has(info.sequence)) {
-      bad(`Duplicate Claim.supportingInfo sequence ${info.sequence}`, 'Claim.supportingInfo');
-    }
-    infoSequences.add(info.sequence);
-  }
+  validateSupportingInfo(claim);
+  validateExtensions(claim, 'Claim');
 
   return claim;
 }
+
+// --- reference graph (§spec-13/18/20/65/67) --------------------------------
 
 function collectReferences(value, out = []) {
   if (Array.isArray(value)) {
@@ -184,30 +378,68 @@ function collectReferences(value, out = []) {
   return out;
 }
 
-function resolveInBundle(entries, reference) {
-  const lower = reference.toLowerCase();
+function buildBundleIndex(entries) {
+  const byFullUrl = new Map();
+  const byTypeId = new Map();
   for (const entry of entries) {
-    if (typeof entry.fullUrl === 'string' && entry.fullUrl.toLowerCase() === lower) {
-      return entry.resource;
+    byFullUrl.set(entry.fullUrl.toLowerCase(), entry);
+    if (typeof entry.resource.id === 'string') {
+      const key = `${entry.resource.resourceType}/${entry.resource.id}`;
+      if (!byTypeId.has(key)) {
+        byTypeId.set(key, entry);
+      }
     }
   }
-  const match = /^([A-Z][A-Za-z]+)\/([A-Za-z0-9-.]+)$/.exec(reference);
-  if (!match) {
-    return undefined;
+  const resolveEntry = (reference) => {
+    if (typeof reference !== 'string') {
+      return undefined;
+    }
+    const byUrl = byFullUrl.get(reference.toLowerCase());
+    if (byUrl) {
+      return byUrl;
+    }
+    const match = /^([A-Z][A-Za-z]+)\/([A-Za-z0-9-.]+)$/.exec(reference);
+    return match ? byTypeId.get(`${match[1]}/${match[2]}`) : undefined;
+  };
+  return { resolveEntry };
+}
+
+
+// §spec-13/18/67: traverse every reference from the Claim through the bundle
+// transitively. Every reference must resolve; returns the visited entries so
+// unreachable (orphan) entries can be rejected.
+function traverseReferences(entries, startEntry, resolveEntry) {
+  const visited = new Set();
+  const queue = [startEntry];
+  while (queue.length > 0) {
+    const entry = queue.pop();
+    if (visited.has(entry)) {
+      continue;
+    }
+    visited.add(entry);
+    for (const reference of collectReferences(entry.resource)) {
+      const target = resolveEntry(reference);
+      if (!target) {
+        bad(
+          `Reference ${reference} could not be resolved within the bundle (PAS §spec-13)`,
+          'Bundle',
+          'invariant',
+        );
+      }
+      queue.push(target);
+    }
   }
-  return entries.find(
-    (entry) =>
-      entry.resource?.resourceType === match[1] && entry.resource?.id === match[2],
-  )?.resource;
+  return visited;
 }
 
 // Parse Claim.related entries down to update targets (the IG's ClaimUpdate
 // pattern). A related entry is an update-targeting signal when its claim
-// reference is `Claim/{id}` (naming a stored claim directly — the target need
-// not be carried in the bundle) or a urn:uuid resolving to a Claim entry in
-// the bundle. R4 allows Claim.related to point at other resource types
-// (Coverage and friends); those are accepted and ignored — they are not
-// targeting signals. Relationship codes are permissive and not validated.
+// reference resolves to a Claim within the bundle — the urn:uuid form or the
+// Claim/{id} form (§spec-65: the updated Claim is INCLUDED in the bundle;
+// the payload Claim naming its own id resolves to itself). R4 allows
+// Claim.related to point at other resource types (Coverage and friends);
+// those are accepted and ignored — they are not targeting signals.
+// Relationship codes are permissive and not validated.
 // Returns the list of target ids named by the related entries.
 function parseRelatedTargets(claim, entries) {
   if (claim.related === undefined) {
@@ -216,6 +448,7 @@ function parseRelatedTargets(claim, entries) {
   if (!Array.isArray(claim.related)) {
     bad('Claim.related must be an array', 'Claim.related');
   }
+  const { resolveEntry } = buildBundleIndex(entries);
   const targets = [];
   claim.related.forEach((entry, index) => {
     const expression = `Claim.related[${index}].claim`;
@@ -228,7 +461,7 @@ function parseRelatedTargets(claim, entries) {
     }
     const reference = entry.claim.reference;
     if (reference.startsWith('urn:uuid:')) {
-      const target = resolveInBundle(entries, reference);
+      const target = resolveEntry(reference)?.resource;
       if (!target || target.resourceType !== 'Claim') {
         bad(`${expression} must reference a Claim within the bundle`, expression, 'invariant');
       }
@@ -246,6 +479,14 @@ function parseRelatedTargets(claim, entries) {
       );
     }
     if (match[1] === 'Claim') {
+      const target = resolveEntry(reference)?.resource;
+      if (!target) {
+        bad(
+          `${expression} must reference a Claim included in the bundle (PAS §spec-65)`,
+          expression,
+          'invariant',
+        );
+      }
       targets.push(match[2]);
     }
   });
@@ -270,37 +511,46 @@ export function validateSubmitBundle(body) {
   }
 
   const fullUrls = new Set();
+  const typeIds = new Set();
   const entries = body.entry.map((entry, index) => {
     const resource = validateEntry(entry, index);
     if (fullUrls.has(entry.fullUrl.toLowerCase())) {
       bad(`Duplicate fullUrl ${entry.fullUrl}`, `Bundle.entry[${index}].fullUrl`);
     }
     fullUrls.add(entry.fullUrl.toLowerCase());
+    // §spec-14: each unique resource instance appears at most once — the
+    // same Type/id under a second fullUrl is the same resource twice.
+    // Claims are exempt: an update bundle legitimately carries the update
+    // payload AND its echoed target, which in this example's Claim.id form
+    // share the target id. The Claim-specific checks below (at most two
+    // Claims, the echo must BE the target, an update target is required)
+    // police that shape instead.
+    if (typeof resource.id === 'string' && resource.resourceType !== 'Claim') {
+      const key = `${resource.resourceType}/${resource.id}`;
+      if (typeIds.has(key)) {
+        bad(
+          `Resource ${key} appears more than once in the bundle (PAS §spec-14)`,
+          `Bundle.entry[${index}].resource.id`,
+        );
+      }
+      typeIds.add(key);
+    }
     return { fullUrl: entry.fullUrl, resource };
   });
 
-  const claimEntries = entries.filter((entry) => entry.resource.resourceType === 'Claim');
-  if (claimEntries.length !== 1) {
-    bad('Bundle must contain exactly one Claim', 'Bundle.entry', 'required');
+  // §spec-12: the first entry is the Claim.
+  if (entries[0].resource.resourceType !== 'Claim') {
+    bad('The first Bundle entry must be the Claim (PAS §spec-12)', 'Bundle.entry[0]', 'required');
   }
-  const claim = claimEntries[0].resource;
-  validateClaim(claim);
 
-  // Every reference inside the Claim must resolve within the bundle — except
-  // Claim.related, which names the STORED claim being updated and is parsed
-  // separately below (a Claim/{id} related reference need not be carried in
-  // the bundle itself).
-  const { related: _related, ...claimWithoutRelated } = claim;
-  for (const reference of collectReferences(claimWithoutRelated)) {
-    if (!resolveInBundle(entries, reference)) {
-      bad(`Reference ${reference} could not be resolved within the bundle`, 'Claim', 'invariant');
-    }
-  }
+  const claimEntries = entries.filter((entry) => entry.resource.resourceType === 'Claim');
+  const claim = claimEntries[0].resource;
 
   // Update targeting (R4 shape): Claim.id — the form this example has always
   // accepted — OR a Claim.related entry naming the claim (the IG's
   // ClaimUpdate pattern). Both forms are accepted; when both are present
-  // they must agree, and related entries may name exactly one target.
+  // they must agree. Duplicate related entries naming the SAME target are
+  // tolerated (documented deviation: profile-claim-update caps related at 1).
   const relatedTargets = parseRelatedTargets(claim, entries);
   const hasId = claim.id !== undefined;
   // The id shape itself is enforced by validateEntry for every resource, so
@@ -317,17 +567,74 @@ export function validateSubmitBundle(body) {
 
   const targetId = hasId ? claim.id : relatedTargets[0];
   const isUpdate = targetId !== undefined;
+
+  if (claimEntries.length > 2) {
+    bad(
+      'A PAS bundle carries at most two Claims (the submission and its update target)',
+      'Bundle.entry',
+      'required',
+    );
+  }
+
+  // An update bundle may carry the target Claim as a second entry (the IG
+  // shape, §spec-65/67). It must BE the target; its content is validated for
+  // identity only — the stored copy is the authoritative, already-validated
+  // resource (documented deviation from §spec-23 for echoed targets).
+  if (claimEntries.length === 2) {
+    if (!isUpdate) {
+      bad('Two Claims require an update target (Claim.id or Claim.related)', 'Bundle.entry', 'required');
+    }
+    if (claimEntries[1].resource.id !== targetId) {
+      bad('The second Claim entry must be the claim being updated', 'Bundle.entry[1]', 'invariant');
+    }
+  }
+
+  validateClaim(claim);
+
   if (isUpdate) {
-    const cancelsRequest =
-      getExtension(claim, EXTENSION_CERTIFICATION_TYPE)?.valueInteger === 3;
+    // Whole-request cancel: certificationType code 3 (Cancel) in the claim's
+    // own extension element (IG update section). Item-level cancel marks the
+    // item's modifierExtension with infoCancelled (§spec-69).
+    const cancelsRequest = certificationTypeCodes(claim).includes('3');
     const hasItemUpdate = (claim.item ?? []).some(
-      (item) => hasExtension(item, EXTENSION_INFO_CHANGED) || hasExtension(item, EXTENSION_INFO_CANCELLED),
+      (item) =>
+        hasExtension(item, EXTENSION_INFO_CHANGED) ||
+        hasModifierExtension(item, EXTENSION_INFO_CANCELLED),
     );
     if (!cancelsRequest && !hasItemUpdate) {
       bad(
         'ClaimUpdate must carry certificationType=3 (cancel request), infoCancelled, or infoChanged',
         'Claim.extension',
         'required',
+      );
+    }
+  }
+
+  // Reference graph: full traversal + supportingInfo declarations
+  // (§spec-13/18/20/67). Every reference must resolve in-bundle; every
+  // attachment-type entry must be declared (an unreferenced attachment is
+  // rejected by the declaration check below). Unreferenced IDENTITY entries
+  // are tolerated, not copied — the store stays the truth — and rejecting
+  // them would mask the more specific route-level diagnostics (wrong
+  // reference type, unknown practitioner) that users need.
+  const { resolveEntry } = buildBundleIndex(entries);
+  traverseReferences(entries, entries[0], resolveEntry);
+  const declared = new Set();
+  for (const info of claim.supportingInfo ?? []) {
+    const target = resolveEntry(info.valueReference?.reference);
+    if (target) {
+      declared.add(target);
+    }
+  }
+  for (const entry of entries) {
+    if (
+      ATTACHMENT_RESOURCE_TYPES.has(entry.resource.resourceType) &&
+      !declared.has(entry)
+    ) {
+      bad(
+        `The ${entry.resource.resourceType} entry must be declared in Claim.supportingInfo[].valueReference (PAS §spec-20)`,
+        'Bundle.entry',
+        'invariant',
       );
     }
   }

@@ -79,6 +79,7 @@ function buildSubmitBundle(options = {}) {
   const documentUrn = `urn:uuid:${randomUUID()}`;
   const claim = {
     resourceType: 'Claim',
+    identifier: [{ system: 'urn:trnorg:9012345678', value: `TRN-${randomUUID().slice(0, 8)}` }],
     status: 'active',
     use: 'preauthorization',
     type: {
@@ -94,13 +95,51 @@ function buildSubmitBundle(options = {}) {
     provider: { reference: 'Practitioner/prov-foster' },
     created: new Date().toISOString(),
     billablePeriod: { start: date, end: date },
-    insurance: [{ sequence: 1, coverage: { reference: 'Coverage/coverage-member-alice' } }],
+    insurance: [
+      { sequence: 1, focal: true, coverage: { reference: 'Coverage/coverage-member-alice' } },
+    ],
     item: [
       {
         sequence: 1,
+        category: {
+          coding: [
+            { system: 'https://codesystem.x12.org/005010/1365', code: '3', display: 'Consultation' },
+          ],
+        },
         productOrService: {
           coding: [{ system: 'http://www.ama-assn.org/go/cpt', code }],
         },
+        locationCodeableConcept: {
+          coding: [
+            {
+              system: 'https://www.cms.gov/Medicare/Coding/place-of-service-codes/Place_of_Service_Code_Set',
+              code: '11',
+              display: 'Office',
+            },
+          ],
+        },
+        extension: [
+          {
+            url: `${PAS_EXT}/extension-serviceItemRequestType`,
+            valueCodeableConcept: {
+              coding: [
+                {
+                  system: 'https://codesystem.x12.org/005010/1525',
+                  code: 'SC',
+                  display: 'Specialty Care Review',
+                },
+              ],
+            },
+          },
+          {
+            url: `${PAS_EXT}/extension-certificationType`,
+            valueCodeableConcept: {
+              coding: [
+                { system: 'https://codesystem.x12.org/005010/1322', code: 'I', display: 'Initial' },
+              ],
+            },
+          },
+        ],
         servicedDate: date,
       },
     ],
@@ -129,18 +168,50 @@ function buildSubmitBundle(options = {}) {
     },
   ];
 
-  if (claimId !== undefined) {
+  if (claimId !== undefined && !updateViaRelated) {
+    // The Claim.id update form. The related form (below) names the target
+    // through Claim.related instead and carries no id on the payload.
     claim.id = claimId;
   }
   if (updateViaRelated) {
     // ClaimUpdate through Claim.related (the IG pattern): the payload Claim
-    // carries no id; the target is named through the related reference.
+    // carries no id; the target is named through the related reference and
+    // echoed as a second Claim entry (§spec-65).
     claim.related = [{ claim: { reference: `Claim/${claimId}` } }];
-    claim.item[0].extension = [{ url: INFO_CHANGED, valueCode: 'changed' }];
+    claim.item[0].extension.push({ url: INFO_CHANGED, valueCode: 'changed' });
     claim.item[0].productOrService.coding[0].code = updateCode;
+    entries.push({
+      fullUrl: `urn:uuid:${randomUUID()}`,
+      resource: { resourceType: 'Claim', id: claimId },
+    });
   }
   if (withAttachment) {
-    claim.supportingInfo = [{ sequence: 1, reference: { reference: conditionUrn } }];
+    claim.supportingInfo = [
+      {
+        sequence: 1,
+        category: {
+          coding: [
+            {
+              system: 'http://hl7.org/fhir/us/davinci-pas/CodeSystem/PASTempCodes',
+              code: 'additionalInformation',
+            },
+          ],
+        },
+        valueReference: { reference: conditionUrn },
+      },
+      {
+        sequence: 2,
+        category: {
+          coding: [
+            {
+              system: 'http://hl7.org/fhir/us/davinci-pas/CodeSystem/PASTempCodes',
+              code: 'additionalInformation',
+            },
+          ],
+        },
+        valueReference: { reference: documentUrn },
+      },
+    ];
     entries.push(
       {
         fullUrl: conditionUrn,
@@ -161,7 +232,8 @@ function buildSubmitBundle(options = {}) {
       },
     );
   }
-  entries.push({ fullUrl: `urn:uuid:${randomUUID()}`, resource: claim });
+  // §spec-12: the Claim is the FIRST entry.
+  entries.unshift({ fullUrl: `urn:uuid:${randomUUID()}`, resource: claim });
   return { resourceType: 'Bundle', type: 'collection', entry: entries };
 }
 

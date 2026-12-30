@@ -8,8 +8,18 @@ const PAS_BASE = 'http://hl7.org/fhir/us/davinci-pas/StructureDefinition';
 
 export const EXTENSION_REVIEW_ACTION = `${PAS_BASE}/extension-reviewAction`;
 export const EXTENSION_INFO_CHANGED = `${PAS_BASE}/extension-infoChanged`;
-export const EXTENSION_INFO_CANCELLED = `${PAS_BASE}/extension-infoCancelled`;
+// §spec-69: the cancel marker is a MODIFIER extension — its IG URL is
+// modifierextension-infoCancelled and it lives on modifierExtension.
+export const EXTENSION_INFO_CANCELLED = `${PAS_BASE}/modifierextension-infoCancelled`;
 export const EXTENSION_CERTIFICATION_TYPE = `${PAS_BASE}/extension-certificationType`;
+export const EXTENSION_SERVICE_ITEM_REQUEST_TYPE = `${PAS_BASE}/extension-serviceItemRequestType`;
+export const EXTENSION_ITEM_TRACE_NUMBER = `${PAS_BASE}/extension-itemTraceNumber`;
+
+// X12 code systems backing PAS extension values. Terminology bindings are
+// NOT validated at runtime (offline example — see conformance-matrix.md);
+// only the value shapes are enforced.
+export const X12_CERTIFICATION_TYPE_SYSTEM = 'https://codesystem.x12.org/005010/1322';
+export const X12_REQUEST_TYPE_SYSTEM = 'https://codesystem.x12.org/005010/1525';
 
 // Resource types allowed inside a PAS request bundle (supporting information
 // plus the resources the Claim references). Anything else is rejected.
@@ -93,12 +103,35 @@ export function infoCancelledExtension() {
   return { url: EXTENSION_INFO_CANCELLED, valueBoolean: true };
 }
 
+// certificationType is a CodeableConcept coded from X12 1322 (I = Initial,
+// 3 = Cancel, ...); the example stamps the code without the display.
 export function certificationTypeExtension(code) {
-  return { url: EXTENSION_CERTIFICATION_TYPE, valueInteger: code };
+  return {
+    url: EXTENSION_CERTIFICATION_TYPE,
+    valueCodeableConcept: {
+      coding: [{ system: X12_CERTIFICATION_TYPE_SYSTEM, code: String(code) }],
+    },
+  };
+}
+
+// The certificationType codes present on an element's extension (empty when
+// absent or malformed — callers treat that as "not set").
+export function certificationTypeCodes(element) {
+  const ext = getExtension(element, EXTENSION_CERTIFICATION_TYPE);
+  return (ext?.valueCodeableConcept?.coding ?? [])
+    .map((coding) => coding?.code)
+    .filter((code) => typeof code === 'string');
 }
 
 export function hasExtension(element, url) {
   return Array.isArray(element?.extension) && element.extension.some((ext) => ext?.url === url);
+}
+
+export function hasModifierExtension(element, url) {
+  return (
+    Array.isArray(element?.modifierExtension) &&
+    element.modifierExtension.some((ext) => ext?.url === url)
+  );
 }
 
 export function getExtension(element, url) {
@@ -192,6 +225,10 @@ export default {
   EXTENSION_INFO_CHANGED,
   EXTENSION_INFO_CANCELLED,
   EXTENSION_CERTIFICATION_TYPE,
+  EXTENSION_SERVICE_ITEM_REQUEST_TYPE,
+  EXTENSION_ITEM_TRACE_NUMBER,
+  X12_CERTIFICATION_TYPE_SYSTEM,
+  X12_REQUEST_TYPE_SYSTEM,
   ALLOWED_BUNDLE_RESOURCE_TYPES,
   ATTACHMENT_RESOURCE_TYPES,
   IDENTITY_RESOURCE_TYPES,
@@ -204,7 +241,9 @@ export default {
   infoChangedExtension,
   infoCancelledExtension,
   certificationTypeExtension,
+  certificationTypeCodes,
   hasExtension,
+  hasModifierExtension,
   getExtension,
   reviewActionCode,
   resolveReference,

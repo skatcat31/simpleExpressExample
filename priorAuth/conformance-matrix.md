@@ -51,20 +51,20 @@ out of example scope) · ➖ not applicable (client-side rule or note).
 | spec-9 | Inquiry not for waiting on finals (NOTE) | ➖ | Note. |
 | spec-10 | Payer registry for endpoints (MAY) | ➖ | Out of scope. |
 | spec-11 | Bundle encoded in JSON (SHALL) | ✅ | `middleware/10-body.js`: JSON types only. |
-| spec-12 | First entry is a profile-conforming Claim (SHALL) | 🛠️ M1 | Currently "exactly one Claim", not necessarily first; no profile conformance. M1: first-entry + profile-required elements. |
-| spec-13 | Transitive reference traversal (SHALL) | 🛠️ M1 | Only Claim-level references resolve today (`validateSubmitBundle`). M1: closure traversal. |
-| spec-14 | Each unique resource at most once (SHALL) | 🛠️ M1 | fullUrl uniqueness pinned; duplicate Type/id under different fullUrls undetected. |
+| spec-12 | First entry is a profile-conforming Claim (SHALL) | ✅ | First entry must be the Claim; profile-required elements enforced (`lib/validate-bundle.js`, spike ground truth). |
+| spec-13 | Transitive reference traversal (SHALL) | ✅ | BFS closure from the Claim over every reference; all must resolve in-bundle (`lib/validate-bundle.js`). |
+| spec-14 | Each unique resource at most once (SHALL) | ✅ | Duplicate fullUrl and duplicate Type/id rejected; Claims exempt — an update payload and its echoed target share the target id in the `Claim.id` form (documented deviation). |
 | spec-15 | One instance per information (SHOULD) | ➖ | Client-side. |
 | spec-16 | fullUrl = REST URL or urn:uuid (SHALL) | ✅ | Stricter: urn:uuid only (documented deviation). |
 | spec-17 | GUID uniqueness across submissions (SHALL) | 📄 | Request-scoped urns are canonicalized at persist; a cross-submission GUID registry is impractical for the example. |
-| spec-18 | Supporting resources' references included (SHALL) | 🛠️ M1 | Covered by the M1 traversal. |
+| spec-18 | Supporting resources' references included (SHALL) | ✅ | Closure traversal — every reference from any reachable entry must resolve in-bundle. Unreferenced identity entries are tolerated (never copied); see spec-20 for attachments. |
 | spec-19 | US Core for supporting resources (SHALL) | 📄 | Same as spec-1. |
-| spec-20 | Supporting info via Claim.supportingInfo.valueReference (SHALL) | 🛠️ M1 | Orphan attachments persist silently today. M1: every non-Claim entry must be reachable from the Claim's reference closure (IG bundles reference Location via PractitionerRole, so reachability — not supportingInfo-only — is the enforceable rule); supportingInfo.valueReference must resolve. |
+| spec-20 | Supporting info via Claim.supportingInfo.valueReference (SHALL) | ✅ | Every attachment-type entry (Condition, DocumentReference, QuestionnaireResponse, MedicationRequest, Encounter, Location) must be declared via `Claim.supportingInfo[].valueReference` (sequence + category + resolvable reference) — unreachable ones are rejected too. Identity entries (Patient/Coverage/Organization/Practitioner/PractitionerRole) are never persisted; the store stays the truth. |
 | spec-21 | DocumentReference for non-FHIR data (SHOULD) | ✅ | DocumentReference/QuestionnaireResponse accepted. |
 | spec-22 | supportingInfo.sequence unique (SHALL) | ✅ | `lib/validate-bundle.js`. |
-| spec-23 | All resources conform to profiles (SHALL) | 🛠️ M1 | Hand-rolled enforcement of profile-claim min cardinalities + extension value shapes (spike ground truth). Terminology bindings: 📄 (offline). |
+| spec-23 | All resources conform to profiles (SHALL) | ✅ | Hand-rolled enforcement of profile-claim min cardinalities + extension value shapes (`lib/validate-bundle.js`, spike ground truth). Terminology bindings: 📄 (offline). |
 | spec-24 | Non-mustSupport elements MAY be included (MAY) | ✅ | Unknown elements ignored (README). |
-| spec-25 | Ignore unsupported; modifier elements MAY error (SHALL) | 🔧 M1 | Unknown modifierExtensions currently ignored (permitted). M1: reject unknown modifierExtension URLs + validate known extension value shapes. |
+| spec-25 | Ignore unsupported; modifier elements MAY error (SHALL) | ✅ | Unknown modifierExtension URLs rejected (allowlist: infoCancelled); known extension value shapes validated (infoChanged ∈ {changed, added}, certificationType/serviceItemRequestType CodeableConcept, itemTraceNumber valueIdentifier). Unknown plain extensions ignored. |
 | spec-26 | Entire PAS Bundle to payer (SHALL) | 📄 | X12 275 relay = black-box payer backend (README deviations). |
 | spec-27 | 275 or agreed method (MAY) | 📄 | Same. |
 | spec-28 | 275 BDS01=B64, CAT02=HL (SHALL) | 📄 | Same. |
@@ -104,14 +104,14 @@ out of example scope) · ➖ not applicable (client-side rule or note).
 | spec-62 | content='full-resource' only (SHALL) | 🛠️ M3 | M3: enforce/reject other content values. |
 | spec-63 | Update before new request (SHOULD, client) | ✅ | ClaimUpdate flow implemented. |
 | spec-64 | Server may reject updates (MAY) | ✅ | 409 on denied/cancelled. |
-| spec-65 | Updated Claim referenced in related.claim + in Bundle (SHALL) | 🔧 M1 | urn:uuid related form requires inclusion; `Claim/{id}` related form does not (M1 fixes); `Claim.id` form = documented deviation. |
+| spec-65 | Updated Claim referenced in related.claim + in Bundle (SHALL) | ✅+📄 | Related targets (both `Claim/{id}` and `urn:uuid` forms) must resolve to a Claim INCLUDED in the bundle; the echoed target gets minimal validation. The `Claim.id` form (payload Claim carries the target id) = documented deviation; duplicate agreeing related entries tolerated. |
 | spec-66 | Update-of-update: don't include its target (SHALL NOT) | 📄 | No update chains: updates mutate one stored claim record. |
 | spec-67 | All other referenced resources included (SHALL) | ✅ | References must resolve in-bundle. |
 | spec-68 | Updates carry ALL items + supportingInfo, sequences preserved (SHALL, client) | 🛠️ M5 | Delta updates tolerated today. M5: server enforces the full stored sequence set. |
-| spec-69 | infoCancelled modifier extension, valueBoolean true (SHALL) | 🛠️ M1 | **Bug:** example URL is `extension-infoCancelled`; the IG URL is `modifierextension-infoCancelled` on `modifierExtension`. M1 fixes. |
-| spec-70 | Cancelled items also carry certificationType=3 (SHALL) | 🛠️ M1+M5 | M1 validates the extension shape (CodeableConcept, X12 1322); M5 enforces composition. |
+| spec-69 | infoCancelled modifier extension, valueBoolean true (SHALL) | ✅ | URL fixed to `modifierextension-infoCancelled`, carried on `modifierExtension` with `valueBoolean: true`; plain `extension` arrays are rejected for it (§spec-25 modifier allowlist). |
+| spec-70 | Cancelled items also carry certificationType=3 (SHALL) | 🔧 M5 | Extension shape validated (CodeableConcept, X12 1322 system) in M1; M5 enforces the composition rule (whole-claim cancel ⇒ cancelled items). |
 | spec-71 | Changed entries carry infoChanged (SHALL) | ✅ | Flag-driven update processing. |
-| spec-72 | infoChanged valueCode 'changed' (SHALL) | 🛠️ M1 | Value unvalidated today. M1: validate against PASInformationChangeMode ({changed, added}). |
+| spec-72 | infoChanged valueCode 'changed' (SHALL) | ✅ | valueCode validated against PASInformationChangeMode ({changed, added}) in `lib/validate-bundle.js`. |
 | spec-73 | Pended PAs queryable ≥6 months (SHALL) | 📄 | File store retains indefinitely; retention is operational policy. |
 
 ### conformance.md
@@ -128,7 +128,7 @@ out of example scope) · ➖ not applicable (client-side rule or note).
 | conf-8 | Client no error on receipt (SHALL NOT) | ➖ | Client-side. |
 | conf-9 | Client sends only mustSupport (SHOULD NOT) | ➖ | Client-side. |
 | conf-10 | MAY ignore non-mustSupport elements | ✅ | Implemented + documented. |
-| conf-11 | Not depend on non-conforming resources (SHALL NOT) | 🔧 M1 | M1 enforces PAS profile conformance on the Claim; attachments not US Core-profiled (spec-1 📄). |
+| conf-11 | Not depend on non-conforming resources (SHALL NOT) | ✅ | PAS profile conformance enforced on the Claim (`lib/validate-bundle.js`); attachments not US Core-profiled (spec-1 📄). |
 | conf-12 | Not depend on non-mandatory/non-mustSupport elements (SHALL NOT) | ✅ | M1's enforced set = exactly the profile's min≥1 elements (verified against StructureDefinitions); mustSupport-but-optional elements (e.g. unitPrice) not required. |
 | conf-13 | Pre-adoption by agreement (MAY) | ➖ | — |
 | conf-14 | Omission of optional elements is not a 4xx (SHALL NOT) | 🛠️ M5 | `billablePeriod.start` required today despite profile min 0. M5: optional; date-based checks skip when no dates exist; audit other optional-element 4xx paths. |
@@ -149,14 +149,14 @@ out of example scope) · ➖ not applicable (client-side rule or note).
 
 ## Summary counts
 
-- spec: 73 rules — ✅ 20 · 🔧 8 · 🛠️ 17 · 📄 12 · ➖ 16 (counts approximate; the
-  table above is authoritative per row).
-- conf: 16 rules — ✅ 9 · 🔧 1 · 🛠️ 1 · 📄 1 · ➖ 4.
+- spec: 73 rules — ✅ 30 · 🔧 7 · 🛠️ 8 · 📄 12 · ➖ 16 (spec-65 counts as ✅+📄;
+  counts approximate; the table above is authoritative per row).
+- conf: 16 rules — ✅ 10 · 🔧 0 · 🛠️ 1 · 📄 1 · ➖ 4.
 - ainfo: 7 rules — 🛠️ 5 · 🔧 2 · 📄 1.
 
 ## Milestone map (what each milestone closes)
 
-- **M1 — input conformance:** spec-12/13/14/18/20/23/25/65/69/70(shape)/72, conf-11/12.
+- **M1 — input conformance:** ✅ DONE — spec-12/13/14/18/20/23/25/65/69/70(shape)/72, conf-11/12.
 - **M2 — response & error shape:** spec-30/33/36/37/39.
 - **M3 — subscriptions:** spec-54/55/57/58/59/61/62.
 - **M4 — FAM:** ainfo-2..7 (+ CommunicationRequest mapping documented).

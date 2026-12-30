@@ -22,6 +22,7 @@ import {
   MEMBER_VALUES,
   bootApp,
   buildSubmitBundle,
+  certificationType,
   demoTokens,
   forgeToken,
   request,
@@ -29,7 +30,6 @@ import {
 } from './helpers.js';
 
 const INFO_CHANGED = 'http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-infoChanged';
-const CERTIFICATION_TYPE = 'http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-certificationType';
 
 let env;
 let tokens;
@@ -53,13 +53,19 @@ function claimOf(bundle) {
 
 function withItemExtension(bundle, extension) {
   const claim = claimOf(bundle);
-  claim.item = claim.item.map((item) => ({ ...item, extension: [extension] }));
+  // Append rather than replace: profile-claim requires every item to carry the
+  // serviceItemRequestType/certificationType extensions, so the update marker
+  // is added alongside them.
+  claim.item = claim.item.map((item) => ({
+    ...item,
+    extension: [...(item.extension ?? []), extension],
+  }));
   return bundle;
 }
 
 function cancelRequestBundle(claimId, options = {}) {
   const bundle = buildSubmitBundle({ claimId, ...options });
-  claimOf(bundle).extension = [{ url: CERTIFICATION_TYPE, valueInteger: 3 }];
+  claimOf(bundle).extension = [certificationType('3')];
   return bundle;
 }
 
@@ -719,23 +725,34 @@ test('bundle Coverage must belong to the claim patient and payer', async () => {
     return bundle;
   };
 
-  // Beneficiary pointing at another member.
+  // Beneficiary pointing at another member. The member entry must be present
+  // so the bundle's reference closure stays complete (§spec-13); the route's
+  // beneficiary cross-check is what rejects it.
   let res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: withCoverage((coverage) => {
+    body: withCoverage((coverage, bundle) => {
       coverage.beneficiary = { reference: 'Patient/member-omar' };
+      bundle.entry.push({
+        fullUrl: 'urn:uuid:99991111-1111-4111-8111-111111111111',
+        resource: { resourceType: 'Patient', id: 'member-omar' },
+      });
     }),
   });
   assert.equal(res.status, 400);
   assert.match(res.json.issue[0].diagnostics, /beneficiary/);
 
-  // Payor pointing at another payer org.
+  // Payor pointing at another payer org (entry included so the bundle stays
+  // reference-complete; the payor cross-check rejects it).
   res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: withCoverage((coverage) => {
+    body: withCoverage((coverage, bundle) => {
       coverage.payor = [{ reference: 'Organization/org-cascade' }];
+      bundle.entry.push({
+        fullUrl: 'urn:uuid:99992222-2222-4222-8222-222222222222',
+        resource: { resourceType: 'Organization', id: 'org-cascade' },
+      });
     }),
   });
   assert.equal(res.status, 400);

@@ -17,13 +17,13 @@ import { Router } from 'express';
 import { publicBaseUrl } from '../../lib/config.js';
 import {
   ATTACHMENT_RESOURCE_TYPES,
-  EXTENSION_CERTIFICATION_TYPE,
   EXTENSION_INFO_CANCELLED,
   EXTENSION_INFO_CHANGED,
+  certificationTypeCodes,
   etagFor,
   fhirId,
-  getExtension,
   hasExtension,
+  hasModifierExtension,
   ifMatchMatches,
   isSafeId,
   mapReferences,
@@ -581,7 +581,9 @@ async function handleUpdate(req, res, auth, claim, entries) {
 
   await bindUpdateIdentity(auth, claim, entries, existing);
 
-  const cancelsRequest = getExtension(claim, EXTENSION_CERTIFICATION_TYPE)?.valueInteger === 3;
+  // Whole-request cancel: certificationType code 3 (Cancel) in the claim's
+  // own extension (IG update section; the example's cancel shortcut).
+  const cancelsRequest = certificationTypeCodes(claim).includes('3');
   if (cancelsRequest) {
     // Cancelling skips coverage/pay-span re-validation on purpose: lapsed
     // coverage is a primary reason to withdraw a request, and neither PAS nor
@@ -615,7 +617,10 @@ async function handleUpdate(req, res, auth, claim, entries) {
   await validateUpdatedItems(auth, claim, existing);
 
   const changedItems = (claim.item ?? []).filter((item) => hasExtension(item, EXTENSION_INFO_CHANGED));
-  const cancelledItems = (claim.item ?? []).filter((item) => hasExtension(item, EXTENSION_INFO_CANCELLED));
+  // §spec-69: the cancel marker is a MODIFIER extension on the item.
+  const cancelledItems = (claim.item ?? []).filter((item) =>
+    hasModifierExtension(item, EXTENSION_INFO_CANCELLED),
+  );
 
   const existingSequences = new Set(existing.resource.item.map((item) => item.sequence));
   for (const item of changedItems) {
@@ -624,7 +629,15 @@ async function handleUpdate(req, res, auth, claim, entries) {
     }
     const index = existing.resource.item.findIndex((candidate) => candidate.sequence === item.sequence);
     const replacement = { ...item };
-    delete replacement.extension;
+    // Strip the update marker from the stored copy but keep the PAS profile
+    // extensions (serviceItemRequestType, certificationType, ...), so the
+    // stored Claim stays profile-conforming after an update.
+    replacement.extension = (replacement.extension ?? []).filter(
+      (ext) => ext.url !== EXTENSION_INFO_CHANGED,
+    );
+    if (replacement.extension.length === 0) {
+      delete replacement.extension;
+    }
     if (index >= 0) {
       existing.resource.item[index] = replacement;
     } else if (!existingSequences.has(item.sequence)) {
