@@ -15,6 +15,7 @@
 
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { SEED_DATES } from '../lib/seed-data.js';
 import { EXTENSION_REVIEW_ACTION, EXTENSION_REVIEW_ACTION_CODE } from '../lib/fhir.js';
 import { LOINC_SYSTEM } from '../lib/fam.js';
 import {
@@ -49,7 +50,7 @@ async function submitClaim(options = {}) {
   const res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ date: '2027-02-15', code: '93458', ...options }),
+    body: buildSubmitBundle({ date: SEED_DATES.demoServiceDate, code: '93458', ...options }),
   });
   assert.equal(res.status, 201);
   return submitParts(res.json).claim.id;
@@ -131,8 +132,8 @@ function subscriptionBody(overrides = {}) {
 
 test('data integrity: listing a cancelled item in an update does not resurrect it', async () => {
   // Two-item claim.
-  const twoBundle = buildSubmitBundle({ date: '2027-02-15', code: '93458' });
-  claimOf(twoBundle).item.push(makeItem({ sequence: 2, code: '70551', date: '2027-02-15' }));
+  const twoBundle = buildSubmitBundle({ date: SEED_DATES.demoServiceDate, code: '93458' });
+  claimOf(twoBundle).item.push(makeItem({ sequence: 2, code: '70551', date: SEED_DATES.demoServiceDate }));
   const submitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
@@ -142,7 +143,7 @@ test('data integrity: listing a cancelled item in an update does not resurrect i
   const claimId = submitParts(submitted.json).claim.id;
 
   // Cancel item 1 (§spec-68 superset + §spec-70 certificationType 3).
-  const cancelBundle = buildSubmitBundle({ claimId, date: '2027-02-15', code: '93458' });
+  const cancelBundle = buildSubmitBundle({ claimId, date: SEED_DATES.demoServiceDate, code: '93458' });
   const cancelledFirst = {
     ...claimOf(cancelBundle).item[0],
     modifierExtension: [{ url: PAS_EXT.INFO_CANCELLED, valueBoolean: true }],
@@ -152,7 +153,7 @@ test('data integrity: listing a cancelled item in an update does not resurrect i
   );
   claimOf(cancelBundle).item = [
     cancelledFirst,
-    makeItem({ sequence: 2, code: '70551', date: '2027-02-15' }),
+    makeItem({ sequence: 2, code: '70551', date: SEED_DATES.demoServiceDate }),
   ];
   const cancelled = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
@@ -166,13 +167,13 @@ test('data integrity: listing a cancelled item in an update does not resurrect i
   // exactly as it was: still cancelled. The handler only ever writes items
   // carrying an update marker, and the cancelled-sequence guard blocks any
   // attempt to modify item 1 — so there is no path back.
-  const modifyBundle = buildSubmitBundle({ claimId, date: '2027-02-15', code: '93458' });
+  const modifyBundle = buildSubmitBundle({ claimId, date: SEED_DATES.demoServiceDate, code: '93458' });
   claimOf(modifyBundle).item = [
-    makeItem({ sequence: 1, code: '93458', date: '2027-02-15' }),
+    makeItem({ sequence: 1, code: '93458', date: SEED_DATES.demoServiceDate }),
     makeItem({
       sequence: 2,
       code: '70551',
-      date: '2027-02-15',
+      date: SEED_DATES.demoServiceDate,
       extensions: [{ url: PAS_EXT.INFO_CHANGED, valueCode: 'changed' }],
     }),
   ];
@@ -210,7 +211,7 @@ test('data integrity: resubmitting the same bundle creates a distinct request', 
   // submission may have been abandoned), never a 409 and never a silent
   // merge into the earlier claim.
   const bundle = buildSubmitBundle({
-    date: '2027-02-15',
+    date: SEED_DATES.demoServiceDate,
     code: '93458',
     trn: 'TRN-HARDENING-DUP',
   });
@@ -250,7 +251,7 @@ test('data integrity: a cancelled claim refuses FAM attachments end to end', asy
 
   // Whole-claim cancel via ClaimUpdate (claim-level certificationType 3,
   // §spec-67: no items needed).
-  const cancelBundle = buildSubmitBundle({ claimId, date: '2027-02-15', code: '93458' });
+  const cancelBundle = buildSubmitBundle({ claimId, date: SEED_DATES.demoServiceDate, code: '93458' });
   claimOf(cancelBundle).extension = [certificationType('3')];
   const cancelled = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,

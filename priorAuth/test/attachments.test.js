@@ -8,6 +8,7 @@
 
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { SEED_DATES, addDays } from '../lib/seed-data.js';
 import {
   SUPPORTING_INFO_CATEGORY,
   UUIDS,
@@ -100,7 +101,7 @@ before(async () => {
 
   // One claim carrying one attachment of every clinical type, supportingInfo
   // declarations for all of them, and cross-references between attachments.
-  const rich = buildSubmitBundle({ date: '2027-02-15' });
+  const rich = buildSubmitBundle({ date: SEED_DATES.demoServiceDate });
   addEntry(rich, URNS.condition, {
     resourceType: 'Condition',
     code: { coding: [{ system: 'http://hl7.org/fhir/sid/icd-10-cm', code: 'I25.10' }] },
@@ -150,7 +151,7 @@ before(async () => {
   // entries, an unknown-Organization urn, and a Coverage whose beneficiary is
   // not the claim's patient. Every reference still resolves WITHIN the bundle
   // (§spec-13) — what fails is the canonicalization step, not the closure.
-  const odd = buildSubmitBundle({ date: '2027-02-16' });
+  const odd = buildSubmitBundle({ date: addDays(SEED_DATES.demoServiceDate, 1) });
   addEntry(odd, URNS.orphan, {
     // A Patient entry without id/identifier: references to it resolve in the
     // bundle but can never be canonicalized to a store record.
@@ -265,7 +266,7 @@ test('references are canonicalized: urns become durable Type/id references', asy
 });
 
 test('client-provided attachment ids are kept (Type/id references stay resolvable)', async () => {
-  const bundle = buildSubmitBundle({ date: '2027-02-17' });
+  const bundle = buildSubmitBundle({ date: addDays(SEED_DATES.demoServiceDate, 2) });
   claimEntry(bundle).supportingInfo = [
     {
       sequence: 1,
@@ -332,7 +333,7 @@ test('ClaimUpdate does not mutate attachments (even when the update bundle carri
   const conditionBefore = byType(before, 'Condition')[0].resource;
 
   // Cancel the request; the update bundle also carries a NEW Condition entry.
-  const update = buildSubmitBundle({ claimId: richClaimId, date: '2027-02-15' });
+  const update = buildSubmitBundle({ claimId: richClaimId, date: SEED_DATES.demoServiceDate });
   claimEntry(update).extension = [certificationType('3')];
   addEntry(update, URNS.condition, {
     resourceType: 'Condition',
@@ -365,7 +366,7 @@ test('GET /Claim/{id} is unchanged: the Claim resource alone, no attachments att
 });
 
 test('a claim submitted without supporting entries stores an empty attachment list', async () => {
-  const parts = submitParts((await submit(buildSubmitBundle({ date: '2027-02-18' }))).json);
+  const parts = submitParts((await submit(buildSubmitBundle({ date: addDays(SEED_DATES.demoServiceDate, 3) }))).json);
   const record = await env.store.get('claims', parts.claim.id);
   assert.deepEqual(record.state.attachments, []);
   const bundle = await inquire(tokens.foster, parts.claim.id);

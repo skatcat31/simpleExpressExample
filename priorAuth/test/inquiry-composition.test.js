@@ -9,6 +9,7 @@
 
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { SEED_DATES } from '../lib/seed-data.js';
 import { EXTENSION_REVIEW_ACTION, EXTENSION_REVIEW_ACTION_CODE } from '../lib/fhir.js';
 import {
   PAS_EXT,
@@ -61,8 +62,8 @@ function inquiryBundle(claimResource, fullUrl) {
 }
 
 async function submitTwoItem() {
-  const bundle = buildSubmitBundle({ date: '2027-02-15', code: '93458' });
-  claimOf(bundle).item.push(makeItem({ sequence: 2, code: '70551', date: '2027-02-15' }));
+  const bundle = buildSubmitBundle({ date: SEED_DATES.demoServiceDate, code: '93458' });
+  claimOf(bundle).item.push(makeItem({ sequence: 2, code: '70551', date: SEED_DATES.demoServiceDate }));
   const res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
@@ -84,7 +85,7 @@ test('§spec-44: ClaimResponse leads the inquiry response and references the Cla
   const submitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ date: '2027-02-15', code: '93458' }),
+    body: buildSubmitBundle({ date: SEED_DATES.demoServiceDate, code: '93458' }),
   });
   assert.equal(submitted.status, 201);
   const claimId = submitParts(submitted.json).claim.id;
@@ -108,7 +109,7 @@ test('§spec-43: productOrService filter matches, excludes, and honors not-appli
   const submitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ date: '2027-02-15', code: '93458' }),
+    body: buildSubmitBundle({ date: SEED_DATES.demoServiceDate, code: '93458' }),
   });
   assert.equal(submitted.status, 201);
   const claimId = submitParts(submitted.json).claim.id;
@@ -184,7 +185,7 @@ test('TRN-form inquiry resolves by identifier with the §spec-53 patient match',
   const submitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ date: '2027-02-15', code: '93458', trn: 'TRN-INQ-0001' }),
+    body: buildSubmitBundle({ date: SEED_DATES.demoServiceDate, code: '93458', trn: 'TRN-INQ-0001' }),
   });
   assert.equal(submitted.status, 201);
 
@@ -259,7 +260,7 @@ test('TRN lookup returns the CURRENT results after a review (§spec-47/48)', asy
   const submitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ date: '2027-02-15', code: '93458', trn: 'TRN-INQ-0002' }),
+    body: buildSubmitBundle({ date: SEED_DATES.demoServiceDate, code: '93458', trn: 'TRN-INQ-0002' }),
   });
   assert.equal(submitted.status, 201);
   const claimId = submitParts(submitted.json).claim.id;
@@ -291,7 +292,7 @@ test('§spec-50: the suppression warning offers the configured contact line', as
   const submitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ date: '2027-02-15', code: '93458' }),
+    body: buildSubmitBundle({ date: SEED_DATES.demoServiceDate, code: '93458' }),
   });
   assert.equal(submitted.status, 201);
   const claimId = submitParts(submitted.json).claim.id;
@@ -312,7 +313,7 @@ test('§spec-68: an item-level update must include every current item', async ()
   const claimId = await submitTwoItem();
 
   // Update touches only item 1 → 400 naming the missing sequence.
-  const partial = buildSubmitBundle({ claimId, date: '2027-02-15', code: '93458' });
+  const partial = buildSubmitBundle({ claimId, date: SEED_DATES.demoServiceDate, code: '93458' });
   claimOf(partial).item.forEach((item) => {
     item.extension.push({ url: PAS_EXT.INFO_CHANGED, valueCode: 'changed' });
   });
@@ -328,12 +329,12 @@ test('§spec-68: an item-level update must include every current item', async ()
   );
 
   // A superset (existing items plus an addition) is fine.
-  const superset = buildSubmitBundle({ claimId, date: '2027-02-15', code: '93458' });
-  const added = makeItem({ sequence: 3, code: '80053', date: '2027-02-15' });
+  const superset = buildSubmitBundle({ claimId, date: SEED_DATES.demoServiceDate, code: '93458' });
+  const added = makeItem({ sequence: 3, code: '80053', date: SEED_DATES.demoServiceDate });
   added.extension.push({ url: PAS_EXT.INFO_CHANGED, valueCode: 'changed' });
   claimOf(superset).item = [
     claimOf(superset).item[0],
-    makeItem({ sequence: 2, code: '70551', date: '2027-02-15' }),
+    makeItem({ sequence: 2, code: '70551', date: SEED_DATES.demoServiceDate }),
     added,
   ];
   const ok = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
@@ -352,7 +353,7 @@ test('§spec-70: cancelled items must carry certificationType 3', async () => {
   const claimId = await submitTwoItem();
 
   const withCancelledItem = (items) => {
-    const bundle = buildSubmitBundle({ claimId, date: '2027-02-15', code: '93458' });
+    const bundle = buildSubmitBundle({ claimId, date: SEED_DATES.demoServiceDate, code: '93458' });
     claimOf(bundle).item = items;
     return bundle;
   };
@@ -366,8 +367,8 @@ test('§spec-70: cancelled items must carry certificationType 3', async () => {
     token: tokens.foster,
     method: 'POST',
     body: withCancelledItem([
-      claimOf(buildSubmitBundle({ claimId, date: '2027-02-15', code: '93458' })).item[0],
-      cancelMarker(makeItem({ sequence: 2, code: '70551', date: '2027-02-15' })),
+      claimOf(buildSubmitBundle({ claimId, date: SEED_DATES.demoServiceDate, code: '93458' })).item[0],
+      cancelMarker(makeItem({ sequence: 2, code: '70551', date: SEED_DATES.demoServiceDate })),
     ]),
   });
   assert.equal(res.status, 400);
@@ -378,16 +379,16 @@ test('§spec-70: cancelled items must carry certificationType 3', async () => {
     token: tokens.foster,
     method: 'POST',
     body: withCancelledItem([
-      makeItem({ code: '93458', date: '2027-02-15' }),
-      makeItem({ sequence: 2, code: '70551', date: '2027-02-15' }),
-      cancelMarker(makeItem({ sequence: 9, code: '93458', date: '2027-02-15' })),
+      makeItem({ code: '93458', date: SEED_DATES.demoServiceDate }),
+      makeItem({ sequence: 2, code: '70551', date: SEED_DATES.demoServiceDate }),
+      cancelMarker(makeItem({ sequence: 9, code: '93458', date: SEED_DATES.demoServiceDate })),
     ]),
   });
   assert.equal(res.status, 400);
   assert.match(res.json.issue[0].diagnostics, /Cannot cancel unknown item sequence 9/);
 
   // With certificationType 3 the cancel goes through.
-  const cancelled = cancelMarker(makeItem({ sequence: 2, code: '70551', date: '2027-02-15' }));
+  const cancelled = cancelMarker(makeItem({ sequence: 2, code: '70551', date: SEED_DATES.demoServiceDate }));
   cancelled.extension = cancelled.extension.map((ext) =>
     ext.url === PAS_EXT.CERTIFICATION_TYPE ? certificationType('3') : ext,
   );
@@ -395,7 +396,7 @@ test('§spec-70: cancelled items must carry certificationType 3', async () => {
     token: tokens.foster,
     method: 'POST',
     body: withCancelledItem([
-      makeItem({ code: '93458', date: '2027-02-15' }),
+      makeItem({ code: '93458', date: SEED_DATES.demoServiceDate }),
       cancelled,
     ]),
   });
@@ -408,7 +409,7 @@ test('whole-request cancel cancels every stored item, not just the listed ones',
 
   // The cancel bundle lists only item 1 — but cancelling the REQUEST
   // cancels all stored items (§spec-67: no items needed to cancel).
-  const cancel = buildSubmitBundle({ claimId, date: '2027-02-15', code: '93458' });
+  const cancel = buildSubmitBundle({ claimId, date: SEED_DATES.demoServiceDate, code: '93458' });
   claimOf(cancel).extension = [certificationType('3')];
   const res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
@@ -423,7 +424,7 @@ test('whole-request cancel cancels every stored item, not just the listed ones',
 });
 
 test('conf-14: billablePeriod is optional — undated claims submit and inquire', async () => {
-  const bundle = buildSubmitBundle({ date: '2027-02-15', code: '93458' });
+  const bundle = buildSubmitBundle({ date: SEED_DATES.demoServiceDate, code: '93458' });
   delete claimOf(bundle).billablePeriod;
   delete claimOf(bundle).item[0].servicedDate;
   const submitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
@@ -443,7 +444,7 @@ test('conf-14: billablePeriod is optional — undated claims submit and inquire'
   assert.equal(res.json.entry.length, 2);
 
   // An empty billablePeriod is accepted too (no dates to check anywhere).
-  const emptyPeriod = buildSubmitBundle({ date: '2027-02-15' });
+  const emptyPeriod = buildSubmitBundle({ date: SEED_DATES.demoServiceDate });
   claimOf(emptyPeriod).billablePeriod = {};
   const ok = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
@@ -453,7 +454,7 @@ test('conf-14: billablePeriod is optional — undated claims submit and inquire'
   assert.equal(ok.status, 201);
 
   // But a PRESENT billablePeriod still validates its bounds.
-  const badPeriod = buildSubmitBundle({ date: '2027-02-15' });
+  const badPeriod = buildSubmitBundle({ date: SEED_DATES.demoServiceDate });
   claimOf(badPeriod).billablePeriod = { start: '2027/02/15' };
   const bad = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
@@ -464,8 +465,8 @@ test('conf-14: billablePeriod is optional — undated claims submit and inquire'
   assert.match(bad.json.issue[0].diagnostics, /billablePeriod\.start/);
 
   // The element itself must be a Period when present.
-  const notAPeriod = buildSubmitBundle({ date: '2027-02-15' });
-  claimOf(notAPeriod).billablePeriod = '2027-02-15';
+  const notAPeriod = buildSubmitBundle({ date: SEED_DATES.demoServiceDate });
+  claimOf(notAPeriod).billablePeriod = SEED_DATES.demoServiceDate;
   const shaped = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
@@ -475,8 +476,8 @@ test('conf-14: billablePeriod is optional — undated claims submit and inquire'
   assert.match(shaped.json.issue[0].diagnostics, /must be a Period/);
 
   // A bad end bound is rejected the same way.
-  const badEnd = buildSubmitBundle({ date: '2027-02-15' });
-  claimOf(badEnd).billablePeriod = { start: '2027-02-15', end: 'end-of-days' };
+  const badEnd = buildSubmitBundle({ date: SEED_DATES.demoServiceDate });
+  claimOf(badEnd).billablePeriod = { start: SEED_DATES.demoServiceDate, end: 'end-of-days' };
   const badEndRes = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',

@@ -6,6 +6,7 @@
 
 import assert from 'node:assert/strict';
 import { before, test } from 'node:test';
+import { SEED_DATES } from '../lib/seed-data.js';
 import {
   buildSubmitBundle,
   bootApp,
@@ -44,7 +45,7 @@ before(async () => {
   const submitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ date: '2027-02-15' }),
+    body: buildSubmitBundle({ date: SEED_DATES.demoServiceDate }),
   });
   assert.equal(submitted.status, 201);
   const parts = submitParts(submitted.json);
@@ -131,7 +132,7 @@ test('If-Match "*" and an absent header are accepted (last-write-wins is documen
 test('ClaimUpdate honors If-Match in quoted and bare forms', async () => {
   const etag = await currentEtag();
   const updateBundle = (code) => {
-    const bundle = buildSubmitBundle({ claimId, date: '2027-02-15', code: '93458' });
+    const bundle = buildSubmitBundle({ claimId, date: SEED_DATES.demoServiceDate, code: '93458' });
     withItemExtension(bundle, { url: INFO_CHANGED, valueCode: 'changed' });
     bundle.entry
       .find((entry) => entry.resource.resourceType === 'Claim')
@@ -170,7 +171,7 @@ test('lifecycle conflicts (409) take precedence over precondition failures (412)
   const etag = await currentEtag();
   // Cancel the request, then try to review it with the stale etag: the
   // cancelled-state 409 must win over the 412.
-  const cancelBundle = buildSubmitBundle({ claimId, date: '2027-02-15', code: '93458' });
+  const cancelBundle = buildSubmitBundle({ claimId, date: SEED_DATES.demoServiceDate, code: '93458' });
   cancelBundle.entry
     .find((entry) => entry.resource.resourceType === 'Claim')
     .resource.extension = [certificationType('3')];

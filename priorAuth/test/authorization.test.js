@@ -18,6 +18,7 @@ import http from 'node:http';
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
+import { SEED_DATES } from '../lib/seed-data.js';
 import {
   MEMBER_VALUES,
   bootApp,
@@ -193,7 +194,7 @@ test('response fullUrls use the configured origin, never the Host header', async
   const submitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ date: '2027-02-15' }),
+    body: buildSubmitBundle({ date: SEED_DATES.demoServiceDate }),
   });
   assert.equal(submitted.status, 201);
 
@@ -261,7 +262,7 @@ test('scope subsets of the role map still work', async () => {
 
 test('payer reviewers cannot submit, subscribe, or read member records', async () => {
   const operations = [
-    ['/fhir/R4/Claim/$submit', 'POST', buildSubmitBundle({ date: '2027-02-15' })],
+    ['/fhir/R4/Claim/$submit', 'POST', buildSubmitBundle({ date: SEED_DATES.demoServiceDate })],
     ['/fhir/R4/Subscription', 'POST', { criteria: 'ClaimResponse', endpoint: `${env.baseUrl}/demo/webhook` }],
     ['/fhir/R4/Subscription', 'GET', undefined],
     ['/fhir/R4/Patient/member-alice', 'GET', undefined],
@@ -275,26 +276,26 @@ test('payer reviewers cannot submit, subscribe, or read member records', async (
 // --- 4. ClaimUpdate context-swap attacks (finding A) ---------------------------------
 
 test('ClaimUpdate cannot swap the claim subject to another member', async () => {
-  // Alice's claim, submitted while her 2027 span is active.
+  // Alice's claim, submitted while her current span is active.
   const submitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ date: '2027-02-15' }),
+    body: buildSubmitBundle({ date: SEED_DATES.demoServiceDate }),
   });
   assert.equal(submitted.status, 201);
   const claimId = submitParts(submitted.json).claim.id;
 
-  // Terminate alice's 2027 span: any honest update for alice must now fail
+  // Terminate alice's current span: any honest update for alice must now fail
   // coverage validation. A bundle that validates as OMAR (still covered)
   // must not be able to launder an update into alice's claim.
-  const span = await env.store.get('paySpans', 'span-alice-ppo-2027');
-  await env.store.put('paySpans', 'span-alice-ppo-2027', { ...span, status: 'terminated' });
+  const span = await env.store.get('paySpans', 'span-alice-ppo-current');
+  await env.store.put('paySpans', 'span-alice-ppo-current', { ...span, status: 'terminated' });
   try {
     const swapBundle = buildSubmitBundle({
       claimId,
       memberId: 'member-omar',
       memberValue: MEMBER_VALUES['member-omar'],
-      date: '2027-02-15',
+      date: SEED_DATES.demoServiceDate,
       code: '70551',
     });
     withItemExtension(swapBundle, { url: INFO_CHANGED, valueCode: 'changed' });
@@ -311,7 +312,7 @@ test('ClaimUpdate cannot swap the claim subject to another member', async () => 
     assert.equal(stored.resource.item[0].productOrService.coding[0].code, '93458');
     assert.equal(stored.state.decisions[1], 'pended');
   } finally {
-    await env.store.put('paySpans', 'span-alice-ppo-2027', span);
+    await env.store.put('paySpans', 'span-alice-ppo-current', span);
   }
 });
 
@@ -325,7 +326,7 @@ test('ClaimUpdate cannot swap the claim payer', async () => {
       payer: 'org-cascade',
       practitioner: 'prov-raman',
       code: '80053',
-      date: '2027-02-15',
+      date: SEED_DATES.demoServiceDate,
     }),
   });
   assert.equal(submitted.status, 201);
@@ -341,7 +342,7 @@ test('ClaimUpdate cannot swap the claim payer', async () => {
     payer: 'org-meridian',
     practitioner: 'prov-raman',
     code: '93458',
-    date: '2027-02-15',
+    date: SEED_DATES.demoServiceDate,
   });
   withItemExtension(swapBundle, { url: INFO_CHANGED, valueCode: 'changed' });
   const res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
@@ -360,13 +361,13 @@ test('ClaimUpdate identity checks reject mismatched bundle shapes', async () => 
   const submitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ date: '2027-02-15' }),
+    body: buildSubmitBundle({ date: SEED_DATES.demoServiceDate }),
   });
   assert.equal(submitted.status, 201);
   const claimId = submitParts(submitted.json).claim.id;
 
   const updateFor = (mutate) => {
-    const bundle = buildSubmitBundle({ claimId, date: '2027-02-15' });
+    const bundle = buildSubmitBundle({ claimId, date: SEED_DATES.demoServiceDate });
     withItemExtension(bundle, { url: INFO_CHANGED, valueCode: 'changed' });
     mutate(bundle);
     return bundle;
@@ -460,7 +461,7 @@ test('updates re-validate items against the stored claim member and plan', async
       payer: 'org-cascade',
       practitioner: 'prov-raman',
       code: '80053',
-      date: '2027-02-15',
+      date: SEED_DATES.demoServiceDate,
     }),
   });
   assert.equal(submitted.status, 201);
@@ -473,7 +474,7 @@ test('updates re-validate items against the stored claim member and plan', async
     payer: 'org-cascade',
     practitioner: 'prov-raman',
     code: '99999999',
-    date: '2027-02-15',
+    date: SEED_DATES.demoServiceDate,
   });
   withItemExtension(wrongCode, { url: INFO_CHANGED, valueCode: 'changed' });
   let res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
@@ -498,7 +499,7 @@ test('updates re-validate items against the stored claim member and plan', async
       payer: 'org-cascade',
       practitioner: 'prov-raman',
       code: '80053',
-      date: '2027-02-15',
+      date: SEED_DATES.demoServiceDate,
     });
     withItemExtension(bundle, { url: INFO_CHANGED, valueCode: 'changed' });
     res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
@@ -526,7 +527,7 @@ test('updates re-validate items against the stored claim member and plan', async
       payer: 'org-cascade',
       practitioner: 'prov-raman',
       code: '80053',
-      date: '2027-02-15',
+      date: SEED_DATES.demoServiceDate,
     });
     withItemExtension(orphan, { url: INFO_CHANGED, valueCode: 'changed' });
     res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
@@ -546,7 +547,7 @@ test('a same-office colleague may update the claim and is audited as the actor',
   const submitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ date: '2027-02-15' }),
+    body: buildSubmitBundle({ date: SEED_DATES.demoServiceDate }),
   });
   assert.equal(submitted.status, 201);
   const claimId = submitParts(submitted.json).claim.id;
@@ -557,7 +558,7 @@ test('a same-office colleague may update the claim and is audited as the actor',
     claimId,
     practitioner: 'prov-alvarez',
     code: '70551',
-    date: '2027-02-15',
+    date: SEED_DATES.demoServiceDate,
   });
   withItemExtension(bundle, { url: INFO_CHANGED, valueCode: 'changed' });
   const res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
@@ -581,30 +582,30 @@ test('a same-office colleague may update the claim and is audited as the actor',
 // --- 6. cancel semantics (finding C) ---------------------------------------------------
 
 test('a cancel succeeds even when coverage has lapsed', async () => {
-  // Submit while the 2026 span is live.
+  // Submit while the current span is live.
   const submitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ date: '2026-06-15' }),
+    body: buildSubmitBundle({ date: SEED_DATES.demoServiceDate }),
   });
   assert.equal(submitted.status, 201);
   const claimId = submitParts(submitted.json).claim.id;
 
   // Coverage lapses (member moves plans). Withdrawing the request must still
   // work — blocking a cancel would leave a stale pended auth alive.
-  const span = await env.store.get('paySpans', 'span-alice-ppo');
-  await env.store.put('paySpans', 'span-alice-ppo', { ...span, status: 'terminated' });
+  const span = await env.store.get('paySpans', 'span-alice-ppo-current');
+  await env.store.put('paySpans', 'span-alice-ppo-current', { ...span, status: 'terminated' });
   try {
     const res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
       token: tokens.foster,
       method: 'POST',
-      body: cancelRequestBundle(claimId, { date: '2026-06-15' }),
+      body: cancelRequestBundle(claimId, { date: SEED_DATES.demoServiceDate }),
     });
     assert.equal(res.status, 200, 'cancel must not require live coverage');
     assert.equal(submitParts(res.json).response.status, 'cancelled');
 
     // But a modification (infoChanged) is now closed: the claim is cancelled.
-    const updateBundle = buildSubmitBundle({ claimId, date: '2026-06-15' });
+    const updateBundle = buildSubmitBundle({ claimId, date: SEED_DATES.demoServiceDate });
     withItemExtension(updateBundle, { url: INFO_CHANGED, valueCode: 'changed' });
     const updated = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
       token: tokens.foster,
@@ -613,7 +614,7 @@ test('a cancel succeeds even when coverage has lapsed', async () => {
     });
     assert.equal(updated.status, 409, 'a cancelled claim cannot be updated');
   } finally {
-    await env.store.put('paySpans', 'span-alice-ppo', span);
+    await env.store.put('paySpans', 'span-alice-ppo-current', span);
   }
 });
 
@@ -621,15 +622,15 @@ test('updates (not cancels) require live coverage against the stored claim', asy
   const submitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ date: '2026-06-15' }),
+    body: buildSubmitBundle({ date: SEED_DATES.demoServiceDate }),
   });
   assert.equal(submitted.status, 201);
   const claimId = submitParts(submitted.json).claim.id;
 
-  const span = await env.store.get('paySpans', 'span-alice-ppo');
-  await env.store.put('paySpans', 'span-alice-ppo', { ...span, status: 'terminated' });
+  const span = await env.store.get('paySpans', 'span-alice-ppo-current');
+  await env.store.put('paySpans', 'span-alice-ppo-current', { ...span, status: 'terminated' });
   try {
-    const updateBundle = buildSubmitBundle({ claimId, date: '2026-06-15' });
+    const updateBundle = buildSubmitBundle({ claimId, date: SEED_DATES.demoServiceDate });
     withItemExtension(updateBundle, { url: INFO_CHANGED, valueCode: 'changed' });
     const res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
       token: tokens.foster,
@@ -639,7 +640,7 @@ test('updates (not cancels) require live coverage against the stored claim', asy
     assert.equal(res.status, 400);
     assert.match(res.json.issue[0].diagnostics, /No active coverage/);
   } finally {
-    await env.store.put('paySpans', 'span-alice-ppo', span);
+    await env.store.put('paySpans', 'span-alice-ppo-current', span);
   }
 });
 
@@ -647,7 +648,7 @@ test('denied and cancelled claims cannot be cancelled or updated', async () => {
   const submitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ date: '2027-02-15' }),
+    body: buildSubmitBundle({ date: SEED_DATES.demoServiceDate }),
   });
   assert.equal(submitted.status, 201);
   const claimId = submitParts(submitted.json).claim.id;
@@ -662,7 +663,7 @@ test('denied and cancelled claims cannot be cancelled or updated', async () => {
   const res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: cancelRequestBundle(claimId, { date: '2027-02-15' }),
+    body: cancelRequestBundle(claimId, { date: SEED_DATES.demoServiceDate }),
   });
   assert.equal(res.status, 409);
 
@@ -670,20 +671,20 @@ test('denied and cancelled claims cannot be cancelled or updated', async () => {
   const second = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ date: '2027-02-16' }),
+    body: buildSubmitBundle({ date: SEED_DATES.demoServiceDatePlus1 }),
   });
   assert.equal(second.status, 201);
   const secondId = submitParts(second.json).claim.id;
   const cancelled = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: cancelRequestBundle(secondId, { date: '2027-02-16' }),
+    body: cancelRequestBundle(secondId, { date: SEED_DATES.demoServiceDatePlus1 }),
   });
   assert.equal(cancelled.status, 200);
   const again = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: cancelRequestBundle(secondId, { date: '2027-02-16' }),
+    body: cancelRequestBundle(secondId, { date: SEED_DATES.demoServiceDatePlus1 }),
   });
   assert.equal(again.status, 409);
 });
@@ -692,13 +693,13 @@ test('cross-office cancel is existence-hidden', async () => {
   const submitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ date: '2027-02-15' }),
+    body: buildSubmitBundle({ date: SEED_DATES.demoServiceDate }),
   });
   assert.equal(submitted.status, 201);
   const claimId = submitParts(submitted.json).claim.id;
 
   const bundle = cancelRequestBundle(claimId, {
-    date: '2027-02-15',
+    date: SEED_DATES.demoServiceDate,
     practitioner: 'prov-raman',
   });
   const res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
@@ -717,7 +718,7 @@ test('cross-office cancel is existence-hidden', async () => {
 
 test('bundle Coverage must belong to the claim patient and payer', async () => {
   const withCoverage = (mutate) => {
-    const bundle = buildSubmitBundle({ date: '2027-02-15' });
+    const bundle = buildSubmitBundle({ date: SEED_DATES.demoServiceDate });
     const coverageEntry = bundle.entry.find(
       (entry) => entry.resource.resourceType === 'Coverage',
     );
@@ -776,7 +777,7 @@ test('bundle Coverage must belong to the claim patient and payer', async () => {
 
 test('member identifiers must match on system and value', async () => {
   const withIdentifier = (identifier) => {
-    const bundle = buildSubmitBundle({ date: '2027-02-15' });
+    const bundle = buildSubmitBundle({ date: SEED_DATES.demoServiceDate });
     const patientEntry = bundle.entry.find(
       (entry) => entry.resource.resourceType === 'Patient',
     );
@@ -807,7 +808,7 @@ test('member identifiers must match on system and value', async () => {
   assert.match(res.json.issue[0].diagnostics, /known member/);
 
   // No identifiers at all.
-  const noIdentifiers = buildSubmitBundle({ date: '2027-02-15' });
+  const noIdentifiers = buildSubmitBundle({ date: SEED_DATES.demoServiceDate });
   const barePatient = noIdentifiers.entry.find(
     (entry) => entry.resource.resourceType === 'Patient',
   );
