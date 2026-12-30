@@ -4,6 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { SEED_DATES, addDays, addMonths } from '../lib/seed-data.js';
 import {
   MEMBER_ID_SYSTEM,
   MEMBER_VALUES,
@@ -53,10 +54,10 @@ test('getActiveProviderLink: active, historical, and unknown links', async () =>
 // --- unit: office-plan participations -----------------------------------------
 
 test('getActiveParticipation and officeParticipatesWithPayer', async () => {
-  const participation = await identity.getActiveParticipation('org-riverside', 'plan-meridian-ppo', '2026-06-01');
+  const participation = await identity.getActiveParticipation('org-riverside', 'plan-meridian-ppo', SEED_DATES.demoServiceDate);
   assert.equal(participation.id, 'part-riverside-ppo');
   // Riverside's cascade contract is terminated (historical).
-  assert.equal(await identity.getActiveParticipation('org-riverside', 'plan-cascade-basic', '2026-06-01'), null);
+  assert.equal(await identity.getActiveParticipation('org-riverside', 'plan-cascade-basic', SEED_DATES.demoServiceDate), null);
 
   assert.ok(await identity.officeParticipatesWithPayer('org-riverside', 'org-meridian'));
   assert.ok(await identity.officeParticipatesWithPayer('org-summit', 'org-cascade'));
@@ -66,48 +67,53 @@ test('getActiveParticipation and officeParticipatesWithPayer', async () => {
 // --- unit: pay span permutations ----------------------------------------------
 
 test('resolvePaySpan: active span, gap, and future-dated spans', async () => {
-  const active = await identity.resolvePaySpan('member-alice', 'plan-meridian-ppo', '2026-06-15');
-  assert.equal(active.id, 'span-alice-ppo');
-  // The 2027 renewal is not active for a 2026 service date.
-  const notYet = await identity.resolvePaySpan('member-alice', 'plan-meridian-ppo', '2026-12-31');
-  assert.equal(notYet.id, 'span-alice-ppo');
+  const active = await identity.resolvePaySpan('member-alice', 'plan-meridian-ppo', SEED_DATES.demoServiceDate);
+  assert.equal(active.id, 'span-alice-ppo-current');
+  // The renewal span is not active for a current service date.
+  const notYet = await identity.resolvePaySpan('member-alice', 'plan-meridian-ppo', SEED_DATES.currentWindowEnd);
+  assert.equal(notYet.id, 'span-alice-ppo-current');
   // Nothing covers a date past every span.
-  assert.equal(await identity.resolvePaySpan('member-alice', 'plan-meridian-ppo', '2028-06-01'), null);
+  assert.equal(await identity.resolvePaySpan('member-alice', 'plan-meridian-ppo', SEED_DATES.beyondAllSpans), null);
   // Lena has a deliberate gap between her two cascade spans.
-  assert.equal(await identity.resolvePaySpan('member-lena', 'plan-cascade-basic', '2026-07-15'), null);
-  assert.equal((await identity.resolvePaySpan('member-lena', 'plan-cascade-basic', '2026-03-15')).id, 'span-lena-cas-first');
-  assert.equal((await identity.resolvePaySpan('member-lena', 'plan-cascade-basic', '2026-09-15')).id, 'span-lena-cas-second');
+  assert.equal(await identity.resolvePaySpan('member-lena', 'plan-cascade-basic', SEED_DATES.lenaGapDate), null);
+  assert.equal((await identity.resolvePaySpan('member-lena', 'plan-cascade-basic', SEED_DATES.lenaFirstDate)).id, 'span-lena-cas-first');
+  assert.equal((await identity.resolvePaySpan('member-lena', 'plan-cascade-basic', SEED_DATES.lenaSecondDate)).id, 'span-lena-cas-second');
   // Terminated spans never count.
-  assert.equal(await identity.resolvePaySpan('member-alice', 'plan-meridian-hmo', '2026-02-15'), null);
+  assert.equal(
+    await identity.resolvePaySpan('member-alice', 'plan-meridian-hmo', addDays(SEED_DATES.terminatedHmoStart, 30)),
+    null,
+  );
 });
 
 test('resolvePaySpan: overlapping spans resolve to the latest start', async () => {
-  const winner = await identity.resolvePaySpan('member-omar', 'plan-meridian-ppo', '2026-09-15');
+  const winner = await identity.resolvePaySpan('member-omar', 'plan-meridian-ppo', SEED_DATES.omarOverlapDate);
   assert.equal(winner.id, 'span-omar-ppo-overlap');
   // Outside the overlap window the base span wins.
-  const base = await identity.resolvePaySpan('member-omar', 'plan-meridian-ppo', '2026-07-15');
+  const base = await identity.resolvePaySpan('member-omar', 'plan-meridian-ppo', SEED_DATES.omarBaseOnlyDate);
   assert.equal(base.id, 'span-omar-ppo');
 });
 
 test('resolvePaySpanForProduct: product-restricted spans apply only to their product', async () => {
+  // Mutated span: inside Lena's first span window but starting later, so it
+  // wins overlaps for its own product (latest start).
   await env.store.put('paySpans', 'span-test-prod', {
     id: 'span-test-prod',
     memberId: 'member-lena',
     planId: 'plan-cascade-basic',
-    activeFrom: '2026-02-01',
-    activeTo: '2026-06-30',
+    activeFrom: addMonths(SEED_DATES.lenaFirstStart, 1),
+    activeTo: SEED_DATES.lenaFirstEnd,
     status: 'active',
     productId: 'prod-cascade-lab',
   });
   try {
     // The product span wins overlaps for its own product (latest start).
-    const own = await identity.resolvePaySpanForProduct('member-lena', 'plan-cascade-basic', '2026-03-15', 'prod-cascade-lab');
+    const own = await identity.resolvePaySpanForProduct('member-lena', 'plan-cascade-basic', SEED_DATES.lenaFirstDate, 'prod-cascade-lab');
     assert.equal(own.id, 'span-test-prod');
     // For any other product the restricted span is invisible.
-    const other = await identity.resolvePaySpanForProduct('member-lena', 'plan-cascade-basic', '2026-03-15', 'prod-other');
+    const other = await identity.resolvePaySpanForProduct('member-lena', 'plan-cascade-basic', SEED_DATES.lenaFirstDate, 'prod-other');
     assert.equal(other.id, 'span-lena-cas-first');
     // The generic resolver excludes product-restricted spans entirely.
-    const generic = await identity.resolvePaySpan('member-lena', 'plan-cascade-basic', '2026-03-15');
+    const generic = await identity.resolvePaySpan('member-lena', 'plan-cascade-basic', SEED_DATES.lenaFirstDate);
     assert.equal(generic.id, 'span-lena-cas-first');
   } finally {
     await env.store.delete('paySpans', 'span-test-prod');
@@ -169,7 +175,7 @@ test('terminating a provider-office link is effective on the next request', asyn
 });
 
 test('services inside a coverage gap are rejected', async () => {
-  // Lena's cascade spans leave 2026-07-01..2026-08-31 uncovered.
+  // Lena's cascade spans leave lenaFirstEnd..lenaSecondStart uncovered.
   const res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.raman,
     method: 'POST',
@@ -179,7 +185,7 @@ test('services inside a coverage gap are rejected', async () => {
       payer: 'org-cascade',
       practitioner: 'prov-raman',
       code: '80053',
-      date: '2026-07-15',
+      date: SEED_DATES.lenaGapDate,
     }),
   });
   assert.equal(res.status, 400);
@@ -195,41 +201,81 @@ test('services inside a coverage gap are rejected', async () => {
       payer: 'org-cascade',
       practitioner: 'prov-raman',
       code: '80053',
-      date: '2026-03-15',
+      date: SEED_DATES.lenaFirstDate,
     }),
   });
   assert.equal(ok.status, 201);
+});
+
+test('an explicitly expired span (active status, passed activeTo) rejects current services', async () => {
+  // Alice's Cascade span lapsed by DATE: status is still 'active', but
+  // activeTo is in the past. Every other check passes for this claim —
+  // alice carries a Cascade member slice (MB-CAS-0009), Summit participates
+  // with Cascade, and the product exists — so the lapse alone must be the
+  // rejection. Compare span-alice-hmo-terminated, which fails on status.
+  const res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
+    token: tokens.raman,
+    method: 'POST',
+    body: buildSubmitBundle({
+      memberId: 'member-alice',
+      memberValue: 'MB-CAS-0009', // alice's Cascade slice, not MEMBER_VALUES
+      payer: 'org-cascade',
+      practitioner: 'prov-raman',
+      code: '80053',
+      date: SEED_DATES.demoServiceDate,
+    }),
+  });
+  assert.equal(res.status, 400);
+  assert.match(res.json.issue[0].diagnostics, /No active coverage/);
+
+  // Control: the SAME member and office under Meridian (current span live)
+  // still submits — the lapse is span-specific, not member-wide.
+  const control = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
+    token: tokens.raman,
+    method: 'POST',
+    body: buildSubmitBundle({
+      memberId: 'member-alice',
+      memberValue: MEMBER_VALUES['member-alice'],
+      payer: 'org-meridian',
+      practitioner: 'prov-raman',
+      code: '93458',
+      date: SEED_DATES.demoServiceDate,
+    }),
+  });
+  assert.equal(control.status, 201);
 });
 
 test('future-dated coverage is not active for earlier service dates', async () => {
   const res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ date: '2028-06-01' }),
+    body: buildSubmitBundle({ date: SEED_DATES.beyondAllSpans }),
   });
   assert.equal(res.status, 400);
   assert.match(res.json.issue[0].diagnostics, /No active coverage/);
 });
 
 test('terminated spans do not count as coverage', async () => {
-  const span = await env.store.get('paySpans', 'span-alice-ppo');
-  await env.store.put('paySpans', 'span-alice-ppo', { ...span, status: 'terminated' });
+  const span = await env.store.get('paySpans', 'span-alice-ppo-current');
+  await env.store.put('paySpans', 'span-alice-ppo-current', { ...span, status: 'terminated' });
   try {
     const res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
       token: tokens.foster,
       method: 'POST',
-      body: buildSubmitBundle({ date: '2026-02-15' }),
+      body: buildSubmitBundle({ date: SEED_DATES.demoServiceDate }),
     });
     assert.equal(res.status, 400);
     assert.match(res.json.issue[0].diagnostics, /No active coverage/);
   } finally {
-    await env.store.put('paySpans', 'span-alice-ppo', span);
+    await env.store.put('paySpans', 'span-alice-ppo-current', span);
   }
 });
 
 test('office participation outside the contract window is rejected', async () => {
-  // Riverside's cascade contract ended 2025-12-31: Lena (cascade, Sept 2026
-  // span) submitted through Dr. Foster must fail the participation check.
+  // Riverside's cascade contract is terminated (historical): Lena's cascade
+  // claim (service date inside her second span) submitted through Dr. Foster
+  // must fail the participation check — coverage exists, the contract does
+  // not.
   const res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
@@ -239,7 +285,7 @@ test('office participation outside the contract window is rejected', async () =>
       payer: 'org-cascade',
       practitioner: 'prov-foster',
       code: '80053',
-      date: '2026-09-15',
+      date: SEED_DATES.lenaSecondDate,
     }),
   });
   assert.equal(res.status, 400);
@@ -253,7 +299,7 @@ test('terminating an office-plan participation is effective immediately', async 
     const res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
       token: tokens.foster,
       method: 'POST',
-      body: buildSubmitBundle({ date: '2026-02-15' }),
+      body: buildSubmitBundle({ date: SEED_DATES.demoServiceDate }),
     });
     assert.equal(res.status, 400);
     assert.match(res.json.issue[0].diagnostics, /participation/);
@@ -263,8 +309,9 @@ test('terminating an office-plan participation is effective immediately', async 
 });
 
 test('overlapping spans: the winning span is the one adjudicated against', async () => {
-  // Omar is covered by two overlapping PPO spans; a September service must
-  // succeed (the overlap span wins, but coverage exists either way).
+  // Omar is covered by two overlapping PPO spans; a service inside the
+  // overlap must succeed (the overlap span wins, but coverage exists either
+  // way).
   const res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
@@ -272,7 +319,7 @@ test('overlapping spans: the winning span is the one adjudicated against', async
       memberId: 'member-omar',
       memberValue: MEMBER_VALUES['member-omar'],
       code: '93458',
-      date: '2026-09-15',
+      date: SEED_DATES.omarOverlapDate,
     }),
   });
   assert.equal(res.status, 201);

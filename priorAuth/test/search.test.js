@@ -5,6 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { SEED_DATES, addDays, addMonths } from '../lib/seed-data.js';
 import {
   buildSubmitBundle,
   bootApp,
@@ -16,6 +17,17 @@ import {
 let env;
 let tokens;
 const claimIds = {};
+
+// Client-supplied `created` timestamps are search fixtures: only their
+// ORDERING matters to the filter tests, so they are anchored relative to the
+// seed anchor instead of wall-clock literals. a < c < d < b.
+const createdFixture = addMonths(SEED_DATES.anchorISO, -12);
+const created = {
+  a: `${addDays(createdFixture, 4)}T09:00:00Z`,
+  b: `${addDays(createdFixture, 78)}T09:00:00Z`,
+  c: `${addDays(createdFixture, 31)}T09:00:00Z`,
+  d: `${addDays(createdFixture, 40)}T09:00:00Z`,
+};
 
 function claimEntry(bundle) {
   return bundle.entry.find((entry) => entry.resource.resourceType === 'Claim').resource;
@@ -36,10 +48,10 @@ async function submitClaim(options, created) {
 before(async () => {
   env = await bootApp({ env: { PA_RATE_TOKEN_PER_MIN: '1000' } });
   tokens = await demoTokens(env.baseUrl);
-  claimIds.a = await submitClaim({ date: '2027-02-15' }, '2027-01-05T09:00:00Z');
-  claimIds.b = await submitClaim({ date: '2027-02-16' }, '2027-03-20T09:00:00Z');
-  claimIds.c = await submitClaim({ memberId: 'member-omar', date: '2027-02-15' }, '2027-02-01T09:00:00Z');
-  claimIds.d = await submitClaim({ date: '2027-02-17' }, '2027-02-10T09:00:00Z');
+  claimIds.a = await submitClaim({ date: SEED_DATES.demoServiceDate }, created.a);
+  claimIds.b = await submitClaim({ date: SEED_DATES.demoServiceDatePlus1 }, created.b);
+  claimIds.c = await submitClaim({ memberId: 'member-omar', date: SEED_DATES.demoServiceDate }, created.c);
+  claimIds.d = await submitClaim({ date: addDays(SEED_DATES.demoServiceDate, 2) }, created.d);
 });
 
 after(async () => {
@@ -47,33 +59,37 @@ after(async () => {
 });
 
 test('created filter: prefixes and bare-date equality', async () => {
-  const ge = await request(env.baseUrl, '/fhir/R4/Claim?created=ge2027-01-01', { token: tokens.foster });
+  const ge = await request(env.baseUrl, `/fhir/R4/Claim?created=ge${createdFixture}`, { token: tokens.foster });
   assert.equal(ge.status, 200);
   assert.equal(ge.json.total, 4);
 
-  const lt = await request(env.baseUrl, '/fhir/R4/Claim?created=lt2027-03-01', { token: tokens.foster });
+  const lt = await request(env.baseUrl, `/fhir/R4/Claim?created=lt${addDays(createdFixture, 59)}`, { token: tokens.foster });
   assert.equal(lt.json.total, 3); // a, c, d — not b
 
-  const exact = await request(env.baseUrl, '/fhir/R4/Claim?created=2027-01-05', { token: tokens.foster });
+  const exact = await request(env.baseUrl, `/fhir/R4/Claim?created=${addDays(createdFixture, 4)}`, { token: tokens.foster });
   assert.equal(exact.json.total, 1);
   assert.equal(exact.json.entry[0].resource.id, claimIds.a);
 
-  const gt = await request(env.baseUrl, '/fhir/R4/Claim?created=gt2027-01-05', { token: tokens.foster });
+  const gt = await request(env.baseUrl, `/fhir/R4/Claim?created=gt${addDays(createdFixture, 4)}`, { token: tokens.foster });
   assert.equal(gt.json.total, 3); // b, c, d
 
-  const le = await request(env.baseUrl, '/fhir/R4/Claim?created=le2027-01-05', { token: tokens.foster });
+  const le = await request(env.baseUrl, `/fhir/R4/Claim?created=le${addDays(createdFixture, 4)}`, { token: tokens.foster });
   assert.equal(le.json.total, 1);
 
   // Filters compose with each other.
-  const combined = await request(env.baseUrl, '/fhir/R4/Claim?created=ge2027-02-01&insurer=org-meridian', {
-    token: tokens.foster,
-  });
+  const combined = await request(
+    env.baseUrl,
+    `/fhir/R4/Claim?created=ge${addDays(createdFixture, 31)}&insurer=org-meridian`,
+    { token: tokens.foster },
+  );
   assert.equal(combined.status, 200);
   assert.equal(combined.json.total, 3); // b, c, d — all Meridian
 
-  const combinedNoMatch = await request(env.baseUrl, '/fhir/R4/Claim?created=ge2027-02-01&insurer=org-summit', {
-    token: tokens.foster,
-  });
+  const combinedNoMatch = await request(
+    env.baseUrl,
+    `/fhir/R4/Claim?created=ge${addDays(createdFixture, 31)}&insurer=org-summit`,
+    { token: tokens.foster },
+  );
   assert.equal(combinedNoMatch.json.total, 0);
 });
 
@@ -84,9 +100,11 @@ test('created filter: malformed values answer 400', async () => {
     assert.equal(res.json.resourceType, 'OperationOutcome');
   }
   // Repeated parameters are rejected, not silently picked.
-  const repeated = await request(env.baseUrl, '/fhir/R4/Claim?created=ge2027-01-01&created=lt2027-03-01', {
-    token: tokens.foster,
-  });
+  const repeated = await request(
+    env.baseUrl,
+    `/fhir/R4/Claim?created=ge${createdFixture}&created=lt${addDays(createdFixture, 59)}`,
+    { token: tokens.foster },
+  );
   assert.equal(repeated.status, 400);
 });
 
@@ -169,9 +187,11 @@ test('pagination: invalid and clamped _count, invalid page cursors', async () =>
 });
 
 test('member scoping composes with filters and pagination', async () => {
-  const mine = await request(env.baseUrl, '/fhir/R4/Claim?patient=Patient/member-alice&created=ge2027-01-01', {
-    token: tokens.alice,
-  });
+  const mine = await request(
+    env.baseUrl,
+    `/fhir/R4/Claim?patient=Patient/member-alice&created=ge${createdFixture}`,
+    { token: tokens.alice },
+  );
   assert.equal(mine.status, 200);
   assert.equal(mine.json.total, 3); // alice's a, b, d — never omar's c
 

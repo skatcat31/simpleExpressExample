@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { SEED_DATES } from '../lib/seed-data.js';
 
 export const DEMO_PASSWORD = 'demo-password';
 
@@ -132,7 +133,7 @@ export function certificationType(code) {
 
 // A profile-conforming Claim.item (PAS profile-claim: category, location,
 // and the serviceItemRequestType/certificationType extensions are required).
-export function makeItem({ sequence = 1, code = '93458', date = '2027-02-15', extensions = [] } = {}) {
+export function makeItem({ sequence = 1, code = '93458', date = SEED_DATES.demoServiceDate, extensions = [] } = {}) {
   return {
     sequence,
     category: {
@@ -200,7 +201,7 @@ export function buildSubmitBundle(options = {}) {
     payer = 'org-meridian',
     practitioner = 'prov-foster',
     code = '93458',
-    date = '2027-02-15',
+    date = SEED_DATES.demoServiceDate,
     claimId,
     trn = `TRN-${randomBytes(4).toString('hex')}`,
     item,

@@ -66,6 +66,9 @@ const SEED_USERS = [
   },
 ];
 
+// Record keys become filenames: traversal shapes ('.', '..', slashes, NUL)
+// are rejected outright, and everything else is URL-encoded so usernames like
+// "a/b" or "first last" map to one safe file.
 function encodeKey(key) {
   if (typeof key !== 'string' || key.length === 0) {
     throw new TypeError('Record key must be a non-empty string');
@@ -124,6 +127,9 @@ export class FileStore {
     return path.join(this.collectionDir(collection), `${encodeKey(key)}.json`);
   }
 
+  // Seeding is gated on data/ not existing beforehand, so restarts never
+  // overwrite live records (README: "Existing records are never overwritten
+  // on restart"). Delete data/ to reset the demo.
   async init() {
     if (this.initialized) {
       return this;
@@ -176,6 +182,9 @@ export class FileStore {
         records.push({ key, value });
       }
     }
+    // Stable display order: numeric id ascending when both records have
+    // numeric ids, else key order. List endpoints must not depend on readdir
+    // order.
     return records.sort((a, b) => {
       const aId = Number(a.value?.id);
       const bId = Number(b.value?.id);
@@ -208,6 +217,10 @@ export class FileStore {
     return pathExists(this.recordPath(collection, key));
   }
 
+  // Atomic write: unique temp file in the same directory, then rename.
+  // rename is atomic on POSIX filesystems, so a reader never observes a
+  // half-written record; the pid+uuid temp name avoids cross-process
+  // collisions.
   async put(collection, key, value) {
     const target = this.recordPath(collection, key);
     await mkdir(path.dirname(target), { recursive: true });
@@ -235,6 +248,9 @@ export class FileStore {
     }
   }
 
+  // Simple max+1 allocator. Honest limitation: deleting the highest-id record
+  // lets its id be reused, which is fine for a single-process demo store but
+  // would need a durable counter in a multi-writer system.
   async nextId(collection) {
     const records = await this.list(collection);
     let max = 0;

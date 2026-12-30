@@ -12,7 +12,7 @@ import { access, mkdir, readFile, readdir, rename, unlink, writeFile } from 'nod
 import path from 'node:path';
 import { decryptString, encryptString, requireKey } from './crypto.js';
 import { hashPassword } from './passwords.js';
-import { DEMO_PASSWORD, SEED_RECORDS } from '../lib/seed-data.js';
+import { DEMO_PASSWORD, buildSeedRecords } from '../lib/seed-data.js';
 
 export const COLLECTION_NAMES = [
   'organizations',
@@ -113,8 +113,10 @@ export class FileStore {
     return this;
   }
 
+  // Seed dates are anchored at first start (buildSeedRecords defaults to this
+  // process's SEED_DATES); deleting data/ re-anchors every window.
   async seed() {
-    for (const [collection, records] of Object.entries(SEED_RECORDS)) {
+    for (const [collection, records] of Object.entries(buildSeedRecords())) {
       for (const record of records) {
         const value = { ...record };
         if (collection === 'accounts') {

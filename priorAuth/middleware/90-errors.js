@@ -33,7 +33,7 @@ function clientMessage(error, status) {
 
 export default {
   after: true,
-  // eslint-disable-next-line no-unused-vars
+  // Express identifies error handlers by their four-argument signature.
   middleware(error, req, res, next) {
     if (res.headersSent || res.writableEnded) {
       next(error);

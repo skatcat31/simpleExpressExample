@@ -8,7 +8,8 @@
 //   token → $submit (attachment) → $review (units + reason, If-Match) →
 //   stale-ETag 412 → $inquiry (attachments) → ClaimUpdate via Claim.related →
 //   member search _count/page → Subscription + IG-format webhook receipt →
-//   revoke → 401 → FAM (pend → Task → $submit-attachment → $inquiry)
+//   revoke → 401 → FAM (pend → Task → $submit-attachment → $inquiry) →
+//   expired-span rejection (date-lapsed coverage)
 //
 // Exits nonzero if any step fails. The temp data dir is always removed.
 //
@@ -20,6 +21,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { SEED_DATES } from '../lib/seed-data.js';
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const DEMO_PASSWORD = 'demo-password';
@@ -75,19 +77,26 @@ function buildSubmitBundle(options = {}) {
     withAttachment = false,
     updateViaRelated = false,
     updateCode,
+    // Subject defaults: the standard demo flow (alice on Meridian, submitted
+    // by Dr. Foster). The expired-span step overrides them for a Cascade
+    // claim through Summit.
+    patient = { id: 'member-alice', memberValue: 'MB-MER-0001' },
+    insurer = 'org-meridian',
+    provider = 'prov-foster',
+    senderId = '1902000001', // Riverside's NPI (the demo subscription filter)
   } = options;
   const conditionUrn = `urn:uuid:${randomUUID()}`;
   const documentUrn = `urn:uuid:${randomUUID()}`;
   const claim = {
     resourceType: 'Claim',
     identifier: [{ system: 'urn:trnorg:9012345678', value: `TRN-${randomUUID().slice(0, 8)}` }],
-    // §spec-58: the demo claim carries Riverside's sending-system
-    // identifier (the office's NPI), so the org-identifier subscription
-    // created in step 9 matches it.
+    // §spec-58: the demo claim carries the submitting office's sending-system
+    // identifier, so the org-identifier subscription created in step 9
+    // matches it.
     extension: [
       {
         url: `${PAS_EXT}/extension-TransmissionIdentifiers`,
-        extension: [{ url: 'interchangeSenderID', valueString: '1902000001' }],
+        extension: [{ url: 'interchangeSenderID', valueString: senderId }],
       },
     ],
     status: 'active',
@@ -100,13 +109,13 @@ function buildSubmitBundle(options = {}) {
     priority: {
       coding: [{ system: 'http://terminology.hl7.org/CodeSystem/process-priority', code: 'normal' }],
     },
-    patient: { reference: 'Patient/member-alice' },
-    insurer: { reference: 'Organization/org-meridian' },
-    provider: { reference: 'Practitioner/prov-foster' },
+    patient: { reference: `Patient/${patient.id}` },
+    insurer: { reference: `Organization/${insurer}` },
+    provider: { reference: `Practitioner/${provider}` },
     created: new Date().toISOString(),
     billablePeriod: { start: date, end: date },
     insurance: [
-      { sequence: 1, focal: true, coverage: { reference: 'Coverage/coverage-member-alice' } },
+      { sequence: 1, focal: true, coverage: { reference: `Coverage/coverage-${patient.id}` } },
     ],
     item: [
       {
@@ -159,21 +168,21 @@ function buildSubmitBundle(options = {}) {
       fullUrl: `urn:uuid:${randomUUID()}`,
       resource: {
         resourceType: 'Patient',
-        id: 'member-alice',
-        identifier: [{ system: MEMBER_ID_SYSTEM, value: 'MB-MER-0001' }],
+        id: patient.id,
+        identifier: [{ system: MEMBER_ID_SYSTEM, value: patient.memberValue }],
       },
     },
-    { fullUrl: `urn:uuid:${randomUUID()}`, resource: { resourceType: 'Organization', id: 'org-meridian' } },
-    { fullUrl: `urn:uuid:${randomUUID()}`, resource: { resourceType: 'Practitioner', id: 'prov-foster' } },
+    { fullUrl: `urn:uuid:${randomUUID()}`, resource: { resourceType: 'Organization', id: insurer } },
+    { fullUrl: `urn:uuid:${randomUUID()}`, resource: { resourceType: 'Practitioner', id: provider } },
     {
       fullUrl: `urn:uuid:${randomUUID()}`,
       resource: {
         resourceType: 'Coverage',
-        id: 'coverage-member-alice',
+        id: `coverage-${patient.id}`,
         status: 'active',
-        beneficiary: { reference: 'Patient/member-alice' },
-        payor: [{ reference: 'Organization/org-meridian' }],
-        identifier: [{ system: MEMBER_ID_SYSTEM, value: 'MB-MER-0001' }],
+        beneficiary: { reference: `Patient/${patient.id}` },
+        payor: [{ reference: `Organization/${insurer}` }],
+        identifier: [{ system: MEMBER_ID_SYSTEM, value: patient.memberValue }],
       },
     },
   ];
@@ -228,7 +237,7 @@ function buildSubmitBundle(options = {}) {
         resource: {
           resourceType: 'Condition',
           code: { coding: [{ system: 'http://hl7.org/fhir/sid/icd-10-cm', code: 'I25.10' }] },
-          subject: { reference: 'Patient/member-alice' },
+          subject: { reference: `Patient/${patient.id}` },
         },
       },
       {
@@ -236,7 +245,7 @@ function buildSubmitBundle(options = {}) {
         resource: {
           resourceType: 'DocumentReference',
           status: 'current',
-          subject: { reference: 'Patient/member-alice' },
+          subject: { reference: `Patient/${patient.id}` },
           context: [{ reference: conditionUrn }],
         },
       },
@@ -345,7 +354,7 @@ async function main() {
     // 2. $submit with supporting attachments.
     const submitted = await submit(
       foster,
-      buildSubmitBundle({ date: '2027-02-15', code: '93458', withAttachment: true }),
+      buildSubmitBundle({ date: SEED_DATES.demoServiceDate, code: '93458', withAttachment: true }),
     );
     const claimEntry = submitted.json?.entry?.find(
       (entry) => entry.resource?.resourceType === 'Claim',
@@ -355,7 +364,7 @@ async function main() {
 
     // A second claim so the member search has something to paginate — and
     // so the FAM flow (step 11) has a claim left to pend.
-    const second = await submit(foster, buildSubmitBundle({ date: '2027-02-16', code: '70551' }));
+    const second = await submit(foster, buildSubmitBundle({ date: SEED_DATES.demoServiceDatePlus1, code: '70551' }));
     const secondClaimId = second.json?.entry?.find(
       (entry) => entry.resource?.resourceType === 'Claim',
     )?.resource.id;
@@ -435,7 +444,7 @@ async function main() {
     // 7. ClaimUpdate through Claim.related ONLY (the IG pattern): the payload
     // Claim carries no id; the target is named through the related reference.
     const updateBundle = buildSubmitBundle({
-      date: '2027-02-15',
+      date: SEED_DATES.demoServiceDate,
       code: '93458',
       claimId,
       updateViaRelated: true,
@@ -577,6 +586,32 @@ async function main() {
         famInquiry.status === 200 &&
         famTypes.includes('DocumentReference'),
       famTask ? `task ${famTask.id.slice(0, 8)}… completed` : 'no task created',
+    );
+
+    // 12. Explicitly expired span: alice's Cascade coverage lapsed by DATE
+    // (status still 'active', activeTo in the past). Every other check
+    // passes — her Cascade member slice, the Summit↔Cascade participation,
+    // the product — so the lapse alone must be the rejection. The sender
+    // identifier is Summit's NPI: a claim can never impersonate another
+    // office's sending system, so a mismatch would reject for the wrong
+    // reason before coverage is even consulted.
+    const raman = await getToken('dr.raman');
+    const expired = await submit(
+      raman,
+      buildSubmitBundle({
+        date: SEED_DATES.demoServiceDate,
+        code: '80053',
+        patient: { id: 'member-alice', memberValue: 'MB-CAS-0009' },
+        insurer: 'org-cascade',
+        provider: 'prov-raman',
+        senderId: '1902000002', // Summit's NPI
+      }),
+    );
+    step(
+      '12. expired Cascade span rejects current service',
+      expired.status === 400 &&
+        /No active coverage/.test(expired.json?.issue?.[0]?.diagnostics ?? ''),
+      `status ${expired.status}`,
     );
   } catch (error) {
     step('demo run', false, error.message);

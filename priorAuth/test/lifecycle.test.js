@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
+import { SEED_DATES, addDays } from '../lib/seed-data.js';
 import { EXTENSION_REVIEW_ACTION, EXTENSION_REVIEW_ACTION_CODE } from '../lib/fhir.js';
 import {
   buildInquiryBundle,
@@ -62,7 +63,7 @@ before(async () => {
   const submitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ date: '2027-02-15' }),
+    body: buildSubmitBundle({ date: SEED_DATES.demoServiceDate }),
   });
   assert.equal(submitted.status, 201);
   const parts = submitParts(submitted.json);
@@ -87,7 +88,7 @@ before(async () => {
   const alvarezSubmitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.alvarez,
     method: 'POST',
-    body: buildSubmitBundle({ practitioner: 'prov-alvarez', date: '2027-02-16', code: '70551' }),
+    body: buildSubmitBundle({ practitioner: 'prov-alvarez', date: addDays(SEED_DATES.demoServiceDate, 1), code: '70551' }),
   });
   assert.equal(alvarezSubmitted.status, 201);
   alvarezClaim = submitParts(alvarezSubmitted.json).claim;
@@ -100,7 +101,7 @@ before(async () => {
       memberId: 'member-omar',
       practitioner: 'prov-raman',
       code: '93458',
-      date: '2027-02-15',
+      date: SEED_DATES.demoServiceDate,
     }),
   });
   assert.equal(omarSubmitted.status, 201);
@@ -110,7 +111,7 @@ before(async () => {
   const deniedSubmitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ date: '2027-02-17', code: '29881' }),
+    body: buildSubmitBundle({ date: addDays(SEED_DATES.demoServiceDate, 2), code: '29881' }),
   });
   assert.equal(deniedSubmitted.status, 201);
   deniedClaim = submitParts(deniedSubmitted.json).claim;
@@ -160,7 +161,7 @@ test('members and entitled parties can read the claim and response', async () =>
 });
 
 test('ClaimUpdate with infoChanged modifies the item and re-pends it', async () => {
-  const bundle = buildSubmitBundle({ claimId: claim.id, date: '2027-02-15', code: '93458' });
+  const bundle = buildSubmitBundle({ claimId: claim.id, date: SEED_DATES.demoServiceDate, code: '93458' });
   withItemExtension(bundle, { url: INFO_CHANGED, valueCode: 'changed' });
   // Change the service code to another product of the same plan.
   const claimEntry = bundle.entry.find((entry) => entry.resource.resourceType === 'Claim');
@@ -184,9 +185,9 @@ test('ClaimUpdate with infoChanged modifies the item and re-pends it', async () 
 
 test('ClaimUpdate with infoCancelled cancels a single item', async () => {
   // Two-item claim: item 2 gets cancelled while item 1 stays reviewable.
-  const bundle = buildSubmitBundle({ date: '2027-02-18', code: '93458' });
+  const bundle = buildSubmitBundle({ date: addDays(SEED_DATES.demoServiceDate, 3), code: '93458' });
   const claimEntry = bundle.entry.find((entry) => entry.resource.resourceType === 'Claim');
-  claimEntry.resource.item.push(makeItem({ sequence: 2, code: '70551', date: '2027-02-18' }));
+  claimEntry.resource.item.push(makeItem({ sequence: 2, code: '70551', date: addDays(SEED_DATES.demoServiceDate, 3) }));
   const submitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
@@ -196,9 +197,9 @@ test('ClaimUpdate with infoCancelled cancels a single item', async () => {
   const { claim: twoItem, response } = submitParts(submitted.json);
   assert.equal(response.item.length, 2);
 
-  const cancelBundle = buildSubmitBundle({ claimId: twoItem.id, date: '2027-02-18', code: '93458' });
+  const cancelBundle = buildSubmitBundle({ claimId: twoItem.id, date: addDays(SEED_DATES.demoServiceDate, 3), code: '93458' });
   const cancelEntry = cancelBundle.entry.find((entry) => entry.resource.resourceType === 'Claim');
-  const cancelledItem = makeItem({ sequence: 2, code: '70551', date: '2027-02-18' });
+  const cancelledItem = makeItem({ sequence: 2, code: '70551', date: addDays(SEED_DATES.demoServiceDate, 3) });
   // §spec-70: the cancel marker alone is not the signal — the item must
   // also carry certificationType 3 (as in the IG's update examples).
   cancelledItem.extension = cancelledItem.extension.map((ext) =>
@@ -239,7 +240,7 @@ test('ClaimUpdate with infoCancelled cancels a single item', async () => {
 });
 
 test('ClaimUpdate with certificationType=3 cancels the whole request', async () => {
-  const bundle = buildSubmitBundle({ claimId: claim.id, date: '2027-02-15', code: '70553' });
+  const bundle = buildSubmitBundle({ claimId: claim.id, date: SEED_DATES.demoServiceDate, code: '70553' });
   const claimEntry = bundle.entry.find((entry) => entry.resource.resourceType === 'Claim');
   claimEntry.resource.extension = [certificationType('3')];
 
@@ -260,7 +261,7 @@ test('ClaimUpdate with certificationType=3 cancels the whole request', async () 
     body: { decision: 'approve' },
   });
   assert.equal(reviewed.status, 409);
-  const updateBundle = buildSubmitBundle({ claimId: claim.id, date: '2027-02-15', code: '70553' });
+  const updateBundle = buildSubmitBundle({ claimId: claim.id, date: SEED_DATES.demoServiceDate, code: '70553' });
   withItemExtension(updateBundle, { url: INFO_CHANGED, valueCode: 'changed' });
   const updated = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
@@ -271,7 +272,7 @@ test('ClaimUpdate with certificationType=3 cancels the whole request', async () 
 });
 
 test('denied requests cannot be updated', async () => {
-  const bundle = buildSubmitBundle({ claimId: deniedClaim.id, date: '2027-02-17', code: '29881' });
+  const bundle = buildSubmitBundle({ claimId: deniedClaim.id, date: addDays(SEED_DATES.demoServiceDate, 2), code: '29881' });
   withItemExtension(bundle, { url: INFO_CHANGED, valueCode: 'changed' });
   const res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
@@ -521,7 +522,7 @@ test('subscriptions: profile shape, ownership, and org-identifier delivery', asy
   const submitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ date: '2027-03-01', code: '93458', senderId: RIVERSIDE }),
+    body: buildSubmitBundle({ date: addDays(SEED_DATES.demoServiceDate, 14), code: '93458', senderId: RIVERSIDE }),
   });
   assert.equal(submitted.status, 201);
 
@@ -530,7 +531,7 @@ test('subscriptions: profile shape, ownership, and org-identifier delivery', asy
   const noSender = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ date: '2027-03-02', code: '93459' }),
+    body: buildSubmitBundle({ date: addDays(SEED_DATES.demoServiceDate, 15), code: '93459' }),
   });
   assert.equal(noSender.status, 201);
 
@@ -539,7 +540,7 @@ test('subscriptions: profile shape, ownership, and org-identifier delivery', asy
   const spoofed = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ date: '2027-03-03', code: '93458', senderId: SUMMIT }),
+    body: buildSubmitBundle({ date: addDays(SEED_DATES.demoServiceDate, 16), code: '93458', senderId: SUMMIT }),
   });
   assert.equal(spoofed.status, 400);
   assert.match(spoofed.json.issue[0].diagnostics, /interchangeSenderID/);
@@ -580,7 +581,7 @@ test('subscriptions: profile shape, ownership, and org-identifier delivery', asy
   const offClaim = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ date: '2027-03-04', code: '93459', senderId: RIVERSIDE }),
+    body: buildSubmitBundle({ date: addDays(SEED_DATES.demoServiceDate, 17), code: '93459', senderId: RIVERSIDE }),
   });
   assert.equal(offClaim.status, 201);
   // Delivery is awaited inside the request and audit writes resolve before
@@ -725,7 +726,7 @@ test('$submit rejects malformed bundles with OperationOutcome issues', async () 
     }, /billablePeriod/],
   ];
   for (const [mutate, expected] of cases) {
-    const bundle = buildSubmitBundle({ date: '2027-02-15' });
+    const bundle = buildSubmitBundle({ date: SEED_DATES.demoServiceDate });
     mutate(bundle);
     const res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
       token: tokens.foster,
@@ -752,14 +753,14 @@ test('provider identity must match the claim provider', async () => {
   const res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ practitioner: 'prov-alvarez', date: '2027-02-15' }),
+    body: buildSubmitBundle({ practitioner: 'prov-alvarez', date: SEED_DATES.demoServiceDate }),
   });
   assert.equal(res.status, 403);
   assert.match(res.json.issue[0].diagnostics, /practitioner identity/);
 });
 
 test('claims for unknown members or wrong-payer identifiers are rejected', async () => {
-  const unknownMember = buildSubmitBundle({ date: '2027-02-15' });
+  const unknownMember = buildSubmitBundle({ date: SEED_DATES.demoServiceDate });
   const patientEntry = unknownMember.entry.find((entry) => entry.resource.resourceType === 'Patient');
   patientEntry.resource.identifier = [{ system: 'http://example.org/fhir/member-id', value: 'MB-NOPE' }];
   const res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
@@ -778,7 +779,7 @@ test('claims for unknown members or wrong-payer identifiers are rejected', async
     payer: 'org-cascade',
     practitioner: 'prov-raman',
     code: '80053',
-    date: '2026-09-15',
+    date: SEED_DATES.demoServiceDate,
   });
   const payerRes = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.raman,

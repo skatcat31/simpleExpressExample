@@ -6,6 +6,7 @@
 
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { SEED_DATES, addDays } from '../lib/seed-data.js';
 import {
   UUIDS,
   buildSubmitBundle,
@@ -48,7 +49,7 @@ function withTargetEcho(bundle, targetId, fullUrl = UUIDS.target) {
 // infoChanged.
 function relatedUpdateBundle(options = {}) {
   const { targetId, relationship = true } = options;
-  const bundle = buildSubmitBundle({ date: '2027-02-15', code: '93458' });
+  const bundle = buildSubmitBundle({ date: SEED_DATES.demoServiceDate, code: '93458' });
   const claim = claimEntry(bundle);
   const entry = { claim: { reference: `Claim/${targetId}` } };
   if (relationship) {
@@ -84,7 +85,7 @@ before(async () => {
       await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
         token: tokens.foster,
         method: 'POST',
-        body: buildSubmitBundle({ date: '2027-02-15', code: '93458' }),
+        body: buildSubmitBundle({ date: SEED_DATES.demoServiceDate, code: '93458' }),
       })
     ).json,
   ).claim.id;
@@ -98,7 +99,7 @@ before(async () => {
           memberId: 'member-omar',
           practitioner: 'prov-raman',
           code: '93458',
-          date: '2027-02-16',
+          date: addDays(SEED_DATES.demoServiceDate, 1),
         }),
       })
     ).json,
@@ -139,7 +140,7 @@ test('related form: Claim/{id} targets the stored claim (relationship codes perm
 });
 
 test('related form: a urn:uuid naming the bundle Claim entry agrees with Claim.id', async () => {
-  const bundle = buildSubmitBundle({ claimId, date: '2027-02-15', code: '93458' });
+  const bundle = buildSubmitBundle({ claimId, date: SEED_DATES.demoServiceDate, code: '93458' });
   claimEntry(bundle).related = [{ claim: { reference: UUIDS.claim } }];
   withItemExtension(bundle, { url: INFO_CHANGED, valueCode: 'changed' });
   claimEntry(bundle).item[0].productOrService.coding[0].code = '70553';
@@ -149,7 +150,7 @@ test('related form: a urn:uuid naming the bundle Claim entry agrees with Claim.i
 });
 
 test('related form: a urn:uuid whose Claim entry carries no id is rejected', async () => {
-  const bundle = buildSubmitBundle({ date: '2027-02-15', code: '93458' });
+  const bundle = buildSubmitBundle({ date: SEED_DATES.demoServiceDate, code: '93458' });
   claimEntry(bundle).related = [{ claim: { reference: UUIDS.claim } }];
   withItemExtension(bundle, { url: INFO_CHANGED, valueCode: 'changed' });
   const res = await submitUpdate(bundle);
@@ -158,7 +159,7 @@ test('related form: a urn:uuid whose Claim entry carries no id is rejected', asy
 });
 
 test('related form: a urn:uuid resolving to a non-Claim entry is rejected', async () => {
-  const bundle = buildSubmitBundle({ date: '2027-02-15', code: '93458' });
+  const bundle = buildSubmitBundle({ date: SEED_DATES.demoServiceDate, code: '93458' });
   claimEntry(bundle).related = [{ claim: { reference: UUIDS.coverage } }];
   withItemExtension(bundle, { url: INFO_CHANGED, valueCode: 'changed' });
   const res = await submitUpdate(bundle);
@@ -199,7 +200,7 @@ test('related form: duplicate (agreeing) related entries are fine', async () => 
 });
 
 test('non-Claim related references are accepted and ignored (still a new submission)', async () => {
-  const bundle = buildSubmitBundle({ date: '2027-02-17', code: '93458' });
+  const bundle = buildSubmitBundle({ date: addDays(SEED_DATES.demoServiceDate, 2), code: '93458' });
   claimEntry(bundle).related = [
     { claim: { reference: 'Coverage/coverage-member-alice' } },
     { claim: { reference: 'Practitioner/prov-foster' } },
@@ -211,19 +212,19 @@ test('non-Claim related references are accepted and ignored (still a new submiss
 
 test('malformed related entries are rejected', async () => {
   // Not an array.
-  let bundle = buildSubmitBundle({ date: '2027-02-15', code: '93458' });
+  let bundle = buildSubmitBundle({ date: SEED_DATES.demoServiceDate, code: '93458' });
   claimEntry(bundle).related = 'Claim/x';
   withItemExtension(bundle, { url: INFO_CHANGED, valueCode: 'changed' });
   assert.equal((await submitUpdate(bundle)).status, 400);
 
   // Entry without a claim reference.
-  bundle = buildSubmitBundle({ date: '2027-02-15', code: '93458' });
+  bundle = buildSubmitBundle({ date: SEED_DATES.demoServiceDate, code: '93458' });
   claimEntry(bundle).related = [{ relationship: [] }];
   withItemExtension(bundle, { url: INFO_CHANGED, valueCode: 'changed' });
   assert.equal((await submitUpdate(bundle)).status, 400);
 
   // Garbage reference shape.
-  bundle = buildSubmitBundle({ date: '2027-02-15', code: '93458' });
+  bundle = buildSubmitBundle({ date: SEED_DATES.demoServiceDate, code: '93458' });
   claimEntry(bundle).related = [{ claim: { reference: 'not a reference' } }];
   withItemExtension(bundle, { url: INFO_CHANGED, valueCode: 'changed' });
   const res = await submitUpdate(bundle);
@@ -232,7 +233,7 @@ test('malformed related entries are rejected', async () => {
 });
 
 test('the related form still requires an update extension', async () => {
-  const bundle = buildSubmitBundle({ date: '2027-02-15', code: '93458' });
+  const bundle = buildSubmitBundle({ date: SEED_DATES.demoServiceDate, code: '93458' });
   claimEntry(bundle).related = [{ claim: { reference: `Claim/${claimId}` } }];
   withTargetEcho(bundle, claimId);
   // No infoChanged/infoCancelled/certificationType anywhere.
@@ -242,7 +243,7 @@ test('the related form still requires an update extension', async () => {
 });
 
 test('an invalid Claim.id is rejected', async () => {
-  const bundle = buildSubmitBundle({ date: '2027-02-15', code: '93458' });
+  const bundle = buildSubmitBundle({ date: SEED_DATES.demoServiceDate, code: '93458' });
   claimEntry(bundle).id = 'not valid!';
   withItemExtension(bundle, { url: INFO_CHANGED, valueCode: 'changed' });
   const res = await submitUpdate(bundle);
@@ -258,12 +259,12 @@ test('the related form still binds to the stored claim: cross-office is existenc
 });
 
 test('the related form cancels through certificationType=3', async () => {
-  const bundle = buildSubmitBundle({ date: '2027-02-18', code: '93458' });
+  const bundle = buildSubmitBundle({ date: addDays(SEED_DATES.demoServiceDate, 3), code: '93458' });
   const submitted = await submitUpdate(bundle);
   assert.equal(submitted.status, 201);
   const targetId = submitParts(submitted.json).claim.id;
 
-  const cancel = buildSubmitBundle({ date: '2027-02-18', code: '93458' });
+  const cancel = buildSubmitBundle({ date: addDays(SEED_DATES.demoServiceDate, 3), code: '93458' });
   claimEntry(cancel).related = [{ claim: { reference: `Claim/${targetId}` } }];
   claimEntry(cancel).extension = [certificationType('3')];
   withTargetEcho(cancel, targetId);

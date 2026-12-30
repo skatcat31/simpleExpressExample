@@ -157,6 +157,16 @@ at `/openapi.json` is a copy of the checked-in `openapi.json` with the OAuth2
 > operations declare `security`, and pet operations declare least-privilege
 > `read:pets` / `write:pets` scopes per operation.
 
+## Spec provenance
+
+`openapi.json` is derived from the upstream
+[swagger-api/swagger-petstore](https://github.com/swagger-api/swagger-petstore)
+document (Petstore OpenAPI 3.0, v1.0.27), which is licensed under Apache 2.0.
+The checked-in copy has been modified as described in "Spec deviations from
+upstream Petstore" above. This example's own code is MIT-licensed (see
+`LICENSE.md`); the Apache 2.0 terms of the upstream specification document
+are unaffected.
+
 ## curl examples
 
 Set `TOKEN` as shown above. The examples use the seeded record with pet ID `1`.
@@ -370,6 +380,7 @@ placed under `app.locals.plugins`.
 ```bash
 npm test
 npm run test:coverage
+npm run lint
 ```
 
 The suite uses Node's built-in test runner and temporary `DATA_DIR` directories,
@@ -382,9 +393,10 @@ a storage restart.
 
 `npm run test:coverage` uses c8 and fails when statements, branches, functions,
 or lines fall below **90%**. It writes a text report and `coverage/lcov.info`.
+`npm run lint` runs ESLint 9 (flat config, minimal recommended ruleset).
 The GitHub Actions workflow in `.github/workflows/ci.yml` runs the tests on
-Node.js 20, 22, and 24, runs the coverage gate on Node.js 24, and uploads the
-lcov report as a build artifact.
+Node.js 20, 22, and 24, runs the coverage gate and lint on Node.js 24, and
+uploads the lcov report as a build artifact.
 
 ## Environment variables
 

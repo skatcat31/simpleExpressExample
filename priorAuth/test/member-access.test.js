@@ -4,6 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { SEED_DATES } from '../lib/seed-data.js';
 import {
   MEMBER_VALUES,
   bootApp,
@@ -28,7 +29,7 @@ before(async () => {
   const aliceSubmit = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ date: '2027-02-15' }),
+    body: buildSubmitBundle({ date: SEED_DATES.demoServiceDate }),
   });
   assert.equal(aliceSubmit.status, 201);
   const aliceParts = submitParts(aliceSubmit.json);
@@ -38,7 +39,7 @@ before(async () => {
   const omarSubmit = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ memberId: 'member-omar', date: '2027-02-15' }),
+    body: buildSubmitBundle({ memberId: 'member-omar', date: SEED_DATES.demoServiceDate }),
   });
   assert.equal(omarSubmit.status, 201);
   const omarParts = submitParts(omarSubmit.json);
@@ -46,8 +47,8 @@ before(async () => {
   omarResponseId = omarParts.response.id;
 
   // Keep alice's coverage active regardless of the calendar date.
-  const span = await env.store.get('paySpans', 'span-alice-ppo');
-  await env.store.put('paySpans', 'span-alice-ppo', { ...span, activeTo: '2030-12-31' });
+  const span = await env.store.get('paySpans', 'span-alice-ppo-current');
+  await env.store.put('paySpans', 'span-alice-ppo-current', { ...span, activeTo: '2030-12-31' });
 });
 
 after(async () => {
@@ -159,7 +160,7 @@ test('members can read their own Patient and Coverage records', async () => {
 
 test('members get 403 on provider/payer operations', async () => {
   const operations = [
-    ['/fhir/R4/Claim/$submit', 'POST', buildSubmitBundle({ date: '2027-02-15' })],
+    ['/fhir/R4/Claim/$submit', 'POST', buildSubmitBundle({ date: SEED_DATES.demoServiceDate })],
     ['/fhir/R4/Claim/$inquiry', 'POST', { resourceType: 'Bundle', type: 'collection', entry: [] }],
     ['/fhir/R4/Subscription', 'POST', { criteria: 'ClaimResponse', endpoint: `${env.baseUrl}/demo/webhook` }],
     ['/fhir/R4/Subscription', 'GET', undefined],

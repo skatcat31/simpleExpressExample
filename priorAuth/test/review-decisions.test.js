@@ -8,6 +8,7 @@
 
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { SEED_DATES, addDays } from '../lib/seed-data.js';
 import {
   EXTENSION_ITEM_AUTHORIZED_DETAIL,
   EXTENSION_REVIEW_ACTION,
@@ -95,7 +96,7 @@ async function review(body) {
 let claimIdForTests;
 
 test('per-item decisions map to X12 306 codes in the nested reviewAction shape', async () => {
-  const { claimId } = await submitTwoItemClaim('2027-02-15');
+  const { claimId } = await submitTwoItemClaim(SEED_DATES.demoServiceDate);
   claimIdForTests = claimId;
 
   const res = await review({
@@ -131,7 +132,7 @@ test('per-item decisions map to X12 306 codes in the nested reviewAction shape',
 });
 
 test('modify decision: A6 on the item, addItem carries the authorized detail', async () => {
-  const { claimId, claim } = await submitTwoItemClaim('2027-02-16');
+  const { claimId, claim } = await submitTwoItemClaim(addDays(SEED_DATES.demoServiceDate, 1));
   claimIdForTests = claimId;
   const requested = claim.item.find((item) => item.sequence === 1).productOrService;
 
@@ -175,7 +176,7 @@ test('modify decision: A6 on the item, addItem carries the authorized detail', a
 });
 
 test('approvedUnits requires the modify decision; malformed reasons are rejected', async () => {
-  const { claimId } = await submitTwoItemClaim('2027-02-17');
+  const { claimId } = await submitTwoItemClaim(addDays(SEED_DATES.demoServiceDate, 2));
   claimIdForTests = claimId;
 
   // §spec-36: a partial-quantity approval IS the modify case — on any other
@@ -208,7 +209,7 @@ test('approvedUnits requires the modify decision; malformed reasons are rejected
 });
 
 test('whole-claim decision covers every item; the reason rides each adjudication', async () => {
-  const { claimId } = await submitTwoItemClaim('2027-02-18');
+  const { claimId } = await submitTwoItemClaim(addDays(SEED_DATES.demoServiceDate, 3));
   claimIdForTests = claimId;
 
   const reason = {
@@ -228,7 +229,7 @@ test('whole-claim decision covers every item; the reason rides each adjudication
 });
 
 test('enrichment edges: unit boundaries, reason shapes, merge order, CapabilityStatement', async () => {
-  const { claimId } = await submitTwoItemClaim('2027-02-20');
+  const { claimId } = await submitTwoItemClaim(addDays(SEED_DATES.demoServiceDate, 5));
   claimIdForTests = claimId;
 
   // approvedUnits: 0 is valid with modify (a fully-withheld quantity).
@@ -282,7 +283,7 @@ test('enrichment edges: unit boundaries, reason shapes, merge order, CapabilityS
 });
 
 test('re-deciding replaces the addItem and keeps the authorization number', async () => {
-  const { claimId, response } = await submitTwoItemClaim('2027-02-19');
+  const { claimId, response } = await submitTwoItemClaim(addDays(SEED_DATES.demoServiceDate, 4));
   claimIdForTests = claimId;
 
   const first = await review({

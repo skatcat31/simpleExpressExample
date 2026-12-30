@@ -40,7 +40,7 @@ async function baseline() {
 }
 
 test('a running server pins its chain head in an encrypted anchor', async () => {
-  const base = await baseline();
+  await baseline();
   const raw = await readFile(anchorFile, 'utf8');
   assert.ok(raw.length > 0);
   // Encrypted at rest: the v1 envelope, nothing readable.
@@ -68,7 +68,7 @@ test('tail truncation is detected by the anchor', async () => {
 });
 
 test('whole-log deletion is detected by the anchor', async () => {
-  const base = await baseline();
+  await baseline();
   await rename(auditFile, `${auditFile}.bak`);
   try {
     const result = await env.audit.verify();

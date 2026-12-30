@@ -8,7 +8,6 @@ function errorStatus(error) {
 export default {
   after: true,
   // Express identifies error handlers by their four-argument signature.
-  // eslint-disable-next-line no-unused-vars
   middleware(error, req, res, next) {
     if (res.headersSent) {
       next(error);

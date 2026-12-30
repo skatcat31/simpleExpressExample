@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { chmod, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { after, test } from 'node:test';
+import { SEED_DATES } from '../lib/seed-data.js';
 import {
   bootApp,
   buildSubmitBundle,
@@ -22,7 +23,6 @@ import {
 } from './helpers.js';
 
 const NPI_SYSTEM = 'http://hl7.org/fhir/us/core/StructureDefinition/us-core-npi';
-const CPT_SYSTEM = 'http://www.ama-assn.org/go/cpt';
 const INFO_CHANGED = 'http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-infoChanged';
 // §spec-69: the cancel marker is a MODIFIER extension.
 const INFO_CANCELLED =
@@ -207,7 +207,7 @@ test('$submit resolves practitioners by NPI and honours period/fallback dates', 
   bundle = buildSubmitBundle();
   let item = claimOf(bundle).item[0];
   delete item.servicedDate;
-  item.servicedPeriod = { start: '2027-02-15', end: '2027-02-16' };
+  item.servicedPeriod = { start: SEED_DATES.demoServiceDate, end: SEED_DATES.demoServiceDatePlus1 };
   res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
@@ -219,7 +219,7 @@ test('$submit resolves practitioners by NPI and honours period/fallback dates', 
   bundle = buildSubmitBundle();
   item = claimOf(bundle).item[0];
   delete item.servicedDate;
-  item.servicedPeriod = { start: '2027-02-15' };
+  item.servicedPeriod = { start: SEED_DATES.demoServiceDate };
   res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
@@ -240,7 +240,7 @@ test('$submit resolves practitioners by NPI and honours period/fallback dates', 
   // billablePeriod with only a start date.
   bundle = buildSubmitBundle();
   delete claimOf(bundle).item[0].servicedDate;
-  claimOf(bundle).billablePeriod = { start: '2027-02-15' };
+  claimOf(bundle).billablePeriod = { start: SEED_DATES.demoServiceDate };
   res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
@@ -280,7 +280,7 @@ test('$review hides missing claims and reports lost responses', async () => {
   const submitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ date: '2027-02-15', code: '93458' }),
+    body: buildSubmitBundle({ date: SEED_DATES.demoServiceDate, code: '93458' }),
   });
   assert.equal(submitted.status, 201);
   const claimId = submitParts(submitted.json).claim.id;
@@ -301,13 +301,13 @@ test('ClaimUpdate: other office, lost response, cancelled/new/unknown items', as
   const submitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ date: '2027-02-15', code: '93458' }),
+    body: buildSubmitBundle({ date: SEED_DATES.demoServiceDate, code: '93458' }),
   });
   assert.equal(submitted.status, 201);
   const claimId = submitParts(submitted.json).claim.id;
 
   // Another office's provider (Raman @ Summit) reads it as not-found.
-  const crossBundle = buildSubmitBundle({ claimId, date: '2027-02-15', code: '93458' });
+  const crossBundle = buildSubmitBundle({ claimId, date: SEED_DATES.demoServiceDate, code: '93458' });
   crossBundle.entry.find((entry) => entry.resource.resourceType === 'Practitioner').resource.id = 'prov-raman';
   claimOf(crossBundle).provider = { reference: 'Practitioner/prov-raman' };
   withItemExtension(crossBundle, { url: INFO_CHANGED, valueCode: 'changed' });
@@ -321,7 +321,7 @@ test('ClaimUpdate: other office, lost response, cancelled/new/unknown items', as
   // A claim whose ClaimResponse record was removed surfaces as a 500.
   const stored = await store.get('claims', claimId);
   await store.delete('claimResponses', stored.state.responseId);
-  const lostBundle = buildSubmitBundle({ claimId, date: '2027-02-15', code: '93458' });
+  const lostBundle = buildSubmitBundle({ claimId, date: SEED_DATES.demoServiceDate, code: '93458' });
   withItemExtension(lostBundle, { url: INFO_CHANGED, valueCode: 'changed' });
   res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
@@ -331,8 +331,8 @@ test('ClaimUpdate: other office, lost response, cancelled/new/unknown items', as
   assert.equal(res.status, 500);
 
   // Two-item claim for the item-level flows.
-  const twoBundle = buildSubmitBundle({ date: '2027-02-15', code: '93458' });
-  claimOf(twoBundle).item.push(makeItem({ sequence: 2, code: '70551', date: '2027-02-15' }));
+  const twoBundle = buildSubmitBundle({ date: SEED_DATES.demoServiceDate, code: '93458' });
+  claimOf(twoBundle).item.push(makeItem({ sequence: 2, code: '70551', date: SEED_DATES.demoServiceDate }));
   const twoSubmitted = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
@@ -343,7 +343,7 @@ test('ClaimUpdate: other office, lost response, cancelled/new/unknown items', as
 
   // Cancel item 1 (§spec-68: the update must list every current item;
   // §spec-70: the cancelled item also carries certificationType 3).
-  const cancelBundle = buildSubmitBundle({ claimId: twoId, date: '2027-02-15', code: '93458' });
+  const cancelBundle = buildSubmitBundle({ claimId: twoId, date: SEED_DATES.demoServiceDate, code: '93458' });
   const cancelledFirst = {
     ...claimOf(cancelBundle).item[0],
     modifierExtension: [{ url: INFO_CANCELLED, valueBoolean: true }],
@@ -353,7 +353,7 @@ test('ClaimUpdate: other office, lost response, cancelled/new/unknown items', as
   );
   claimOf(cancelBundle).item = [
     cancelledFirst,
-    makeItem({ sequence: 2, code: '70551', date: '2027-02-15' }),
+    makeItem({ sequence: 2, code: '70551', date: SEED_DATES.demoServiceDate }),
   ];
   res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
@@ -363,8 +363,8 @@ test('ClaimUpdate: other office, lost response, cancelled/new/unknown items', as
   assert.equal(res.status, 200);
 
   // A cancelled item cannot be modified.
-  const modBundle = buildSubmitBundle({ claimId: twoId, date: '2027-02-15', code: '93458' });
-  claimOf(modBundle).item.push(makeItem({ sequence: 2, code: '70551', date: '2027-02-15' }));
+  const modBundle = buildSubmitBundle({ claimId: twoId, date: SEED_DATES.demoServiceDate, code: '93458' });
+  claimOf(modBundle).item.push(makeItem({ sequence: 2, code: '70551', date: SEED_DATES.demoServiceDate }));
   withItemExtension(modBundle, { url: INFO_CHANGED, valueCode: 'changed' });
   res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
@@ -375,12 +375,12 @@ test('ClaimUpdate: other office, lost response, cancelled/new/unknown items', as
   assert.match(res.json.issue[0].diagnostics, /Cancelled items cannot be modified/);
 
   // infoChanged with a brand-new sequence appends it (kept sorted).
-  const addBundle = buildSubmitBundle({ claimId: twoId, date: '2027-02-15', code: '93458' });
-  const newItem = makeItem({ sequence: 3, code: '80053', date: '2027-02-15' });
+  const addBundle = buildSubmitBundle({ claimId: twoId, date: SEED_DATES.demoServiceDate, code: '93458' });
+  const newItem = makeItem({ sequence: 3, code: '80053', date: SEED_DATES.demoServiceDate });
   newItem.extension.push({ url: INFO_CHANGED, valueCode: 'changed' });
   claimOf(addBundle).item = [
     { ...claimOf(addBundle).item[0] },
-    makeItem({ sequence: 2, code: '70551', date: '2027-02-15' }),
+    makeItem({ sequence: 2, code: '70551', date: SEED_DATES.demoServiceDate }),
     newItem,
   ];
   res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
@@ -398,16 +398,16 @@ test('ClaimUpdate: other office, lost response, cancelled/new/unknown items', as
   // wins over the §spec-70 certificationType check). The stored claim now
   // has items 1-3 (item 1 cancelled, item 3 added above), so the update
   // lists all of them plus the unknown 9 (§spec-68 superset).
-  const unknownBundle = buildSubmitBundle({ claimId: twoId, date: '2027-02-15', code: '93458' });
-  const unknownItem = makeItem({ sequence: 9, code: '93458', date: '2027-02-15' });
+  const unknownBundle = buildSubmitBundle({ claimId: twoId, date: SEED_DATES.demoServiceDate, code: '93458' });
+  const unknownItem = makeItem({ sequence: 9, code: '93458', date: SEED_DATES.demoServiceDate });
   unknownItem.extension = unknownItem.extension.map((ext) =>
     ext.url.endsWith('extension-certificationType') ? certificationType('3') : ext,
   );
   unknownItem.modifierExtension = [{ url: INFO_CANCELLED, valueBoolean: true }];
   claimOf(unknownBundle).item = [
     { ...claimOf(unknownBundle).item[0] },
-    makeItem({ sequence: 2, code: '70551', date: '2027-02-15' }),
-    makeItem({ sequence: 3, code: '80053', date: '2027-02-15' }),
+    makeItem({ sequence: 2, code: '70551', date: SEED_DATES.demoServiceDate }),
+    makeItem({ sequence: 3, code: '80053', date: SEED_DATES.demoServiceDate }),
     unknownItem,
   ];
   res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
@@ -753,7 +753,8 @@ test('subscription creation fails loudly when the office has no identifier', asy
   const original = await store.get('organizations', 'org-riverside');
   assert.ok(original?.identifier, 'seed office carries an identifier');
   try {
-    const { identifier: _stripped, ...rest } = original;
+    const rest = { ...original };
+    delete rest.identifier;
     await store.put('organizations', 'org-riverside', rest);
     const res = await request(env.baseUrl, '/fhir/R4/Subscription', {
       token: tokens.foster,
@@ -774,7 +775,7 @@ test('subscription creation fails loudly when the office has no identifier', asy
     const submit = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
       token: tokens.foster,
       method: 'POST',
-      body: buildSubmitBundle({ date: '2027-02-15', code: '93458', senderId: '1902000001' }),
+      body: buildSubmitBundle({ date: SEED_DATES.demoServiceDate, code: '93458', senderId: '1902000001' }),
     });
     assert.equal(submit.status, 500);
     assert.equal(submit.json, null, '5XX answers with an empty body (§spec-39)');

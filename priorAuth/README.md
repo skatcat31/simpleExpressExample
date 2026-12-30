@@ -91,6 +91,13 @@ The seed data intentionally includes historical links (a terminated
 provider↔office link, a terminated office↔plan participation) so tests can
 prove terminated relationships are rejected.
 
+All seeded dates are anchored at **first start** (when `data/` is created),
+never to wall-clock literals: active coverage spans ±6 months around the
+anchor, renewal spans start 7 months out, and one span (alice × Cascade
+Basic) is deliberately **expired by date** — status still `active`,
+`activeTo` in the past — so date-based lapse can be demonstrated and
+tested (`npm run demo`, step 12). Delete `data/` to re-anchor.
+
 ## Walkthrough
 
 Every step below is also scripted end-to-end by `npm run demo`, which spawns
@@ -120,8 +127,13 @@ The server then re-verifies every claimed link against the store — claims are
 hints, the store is truth:
 
 ```bash
-curl -s -X POST http://localhost:3000/fhir/R4/Claim/$submit \
-  -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{
+# Service dates must fall inside the seeded coverage window (spans are
+# anchored at first start, ±6 months around it) — use today:
+TODAY=$(date -u +%F)
+
+curl -s -X POST 'http://localhost:3000/fhir/R4/Claim/$submit' \
+  -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d "$(cat <<EOF
   "resourceType": "Bundle", "type": "collection",
   "entry": [
     { "fullUrl": "urn:uuid:55555555-5555-4555-8555-555555555555",
@@ -132,8 +144,8 @@ curl -s -X POST http://localhost:3000/fhir/R4/Claim/$submit \
         "patient": { "reference": "Patient/member-alice" },
         "insurer": { "reference": "Organization/org-meridian" },
         "provider": { "reference": "Practitioner/prov-foster" },
-        "created": "2027-01-15T10:00:00Z",
-        "billablePeriod": { "start": "2027-02-15", "end": "2027-02-15" },
+        "created": "${TODAY}T10:00:00Z",
+        "billablePeriod": { "start": "$TODAY", "end": "$TODAY" },
         "insurance": [{ "sequence": 1, "focal": true, "coverage": { "reference": "Coverage/coverage-member-alice" } }],
         "item": [{ "sequence": 1,
           "category": { "coding": [{ "system": "https://codesystem.x12.org/005010/1365", "code": "3", "display": "Consultation" }] },
@@ -145,7 +157,7 @@ curl -s -X POST http://localhost:3000/fhir/R4/Claim/$submit \
             { "url": "http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-certificationType",
               "valueCodeableConcept": { "coding": [{ "system": "https://codesystem.x12.org/005010/1322", "code": "I", "display": "Initial" }] } }
           ],
-          "servicedDate": "2027-02-15" }] } },
+          "servicedDate": "$TODAY" }] } },
     { "fullUrl": "urn:uuid:11111111-1111-4111-8111-111111111111",
       "resource": { "resourceType": "Patient", "id": "member-alice",
         "identifier": [{ "system": "http://example.org/fhir/member-id", "value": "MB-MER-0001" }] } },
@@ -158,7 +170,10 @@ curl -s -X POST http://localhost:3000/fhir/R4/Claim/$submit \
         "beneficiary": { "reference": "Patient/member-alice" },
         "payor": [{ "reference": "Organization/org-meridian" }],
         "identifier": [{ "system": "http://example.org/fhir/member-id", "value": "MB-MER-0001" }] } }
-  ]}'
+  ]
+}
+EOF
+)"
 ```
 
 What gets verified (any failure → `400` OperationOutcome with `diagnostics`):
@@ -219,7 +234,7 @@ version.
 Any entitled party (the submitting office, the payer, the member) can query:
 
 ```bash
-curl -s -X POST http://localhost:3000/fhir/R4/Claim/$inquiry \
+curl -s -X POST 'http://localhost:3000/fhir/R4/Claim/$inquiry' \
   -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
   -d '{ "resourceType": "Bundle", "type": "collection",
         "entry": [{ "fullUrl": "urn:uuid:00000000-0000-4000-8000-000000000000",
@@ -343,7 +358,8 @@ Claim and ClaimResponse searches support:
 | `page` | opaque cursor from the previous response's `link` | next page |
 
 ```bash
-curl -s "http://localhost:3000/fhir/R4/Claim?created=ge2027-02-01&_count=1" \
+# Claims created from today onward (a freshly seeded store's claims are "now"):
+curl -s "http://localhost:3000/fhir/R4/Claim?created=ge$(date -u +%F)&_count=1" \
   -H "authorization: Bearer $TOKEN"
 ```
 
@@ -706,6 +722,7 @@ PA_ENC_KEY=<old> PA_NEW_KEY=<new> DATA_DIR=... npm run rotate-key [-- --dry-run]
 ```bash
 npm test               # node --test — 20 files, one boot per file
 npm run test:coverage  # c8 with 90% gates on statements/branches/functions/lines
+npm run lint           # ESLint 9 flat config (minimal recommended ruleset)
 ```
 
 Test conventions: `test/helpers.js` `bootApp()` sets the environment (ephemeral

@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
+import { SEED_DATES } from '../lib/seed-data.js';
 import {
   buildSubmitBundle,
   bootApp,
@@ -57,7 +58,7 @@ before(async () => {
   const aliceSubmit = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ date: '2027-02-15' }),
+    body: buildSubmitBundle({ date: SEED_DATES.demoServiceDate }),
   });
   assert.equal(aliceSubmit.status, 201);
   aliceClaimId = submitParts(aliceSubmit.json).claim.id;
@@ -65,7 +66,7 @@ before(async () => {
   const omarSubmit = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',
-    body: buildSubmitBundle({ memberId: 'member-omar', date: '2027-02-15' }),
+    body: buildSubmitBundle({ memberId: 'member-omar', date: SEED_DATES.demoServiceDate }),
   });
   assert.equal(omarSubmit.status, 201);
   omarClaimId = submitParts(omarSubmit.json).claim.id;
@@ -98,7 +99,7 @@ test('malformed JSON bodies are rejected with OperationOutcome', async () => {
 });
 
 test('oversized bodies are rejected before parsing (64kb limit)', async () => {
-  const bundle = buildSubmitBundle({ date: '2027-02-15' });
+  const bundle = buildSubmitBundle({ date: SEED_DATES.demoServiceDate });
   const patientEntry = bundle.entry.find((entry) => entry.resource.resourceType === 'Patient');
   patientEntry.resource.text = { status: 'additional', div: `<div>${'x'.repeat(100 * 1024)}</div>` };
   const res = await fetch(`${env.baseUrl}/fhir/R4/Claim/$submit`, {
@@ -131,7 +132,7 @@ test('the 401 / 403 / 404 split is exact and existence-hiding', async () => {
   const wrongScope = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.alice,
     method: 'POST',
-    body: buildSubmitBundle({ date: '2027-02-15' }),
+    body: buildSubmitBundle({ date: SEED_DATES.demoServiceDate }),
   });
   assert.equal(wrongScope.status, 403);
 

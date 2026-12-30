@@ -26,6 +26,10 @@ export async function addPet(req, res, next) {
   }
 }
 
+// Merge semantics per the Petstore spec: PUT accepts a partial Pet body, but
+// the file store replaces records wholesale — so fields the client omits
+// (notably status) are carried over from the stored record instead of being
+// dropped.
 export async function updatePet(req, res, next) {
   try {
     const { store, respond } = req.app.locals.plugins;
@@ -89,6 +93,10 @@ export async function getPetById(req, res, next) {
   }
 }
 
+// Spec's form-encoded update: only name and status are touchable. Status is
+// re-validated against the spec's enum here even though express-openapi-validator
+// already checks query params, so this handler stays correct if it is ever
+// mounted without the validator stack.
 export async function updatePetWithForm(req, res, next) {
   try {
     const { store, respond } = req.app.locals.plugins;
@@ -132,6 +140,9 @@ export async function deletePet(req, res, next) {
   }
 }
 
+// Raw binary upload: middleware/10-body parses octet-stream into a Buffer.
+// The spec declares no schema for the payload, so non-empty presence is the
+// only content check; the file itself is stored opaquely under data/uploads/.
 export async function uploadImage(req, res, next) {
   try {
     const { store, respond } = req.app.locals.plugins;

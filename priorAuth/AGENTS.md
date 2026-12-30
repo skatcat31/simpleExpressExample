@@ -29,8 +29,10 @@ npm run rotate-key     # re-encrypt all records under a new PA_ENC_KEY (stop ser
 `PA_ENC_KEY` + `PA_NEW_KEY`) in the environment; see README "Data integrity
 tooling". They are excluded from c8 coverage (`scripts/**` in `.c8rc.json`).
 
-There is no lint step and no build step. Never add a database, Docker, or
-network service — storage is encrypted files under the gitignored `data/`.
+There is no build step. Lint runs via ESLint 9 flat config (`npm run lint`;
+`eslint.config.js`, minimal recommended ruleset) and is part of CI. Never add
+a database, Docker, or network service — storage is encrypted files under the
+gitignored `data/`.
 
 ## Hard rules
 
@@ -229,9 +231,12 @@ network service — storage is encrypted files under the gitignored `data/`.
   module only after the probe passes. Keep that ordering if you touch it.
 - `middleware/30-rate-limit.js` exports `pruneIdleBuckets` for tests; keep the
   cleanup interval `unref()`'d.
-- System-date sensitivity: seeded pay spans straddle 2026–2027. Date-dependent
-  tests must mutate the store (capture → mutate → restore) rather than rely on
-  "today".
+- System-date sensitivity: seeded spans, links, and participations are
+  anchored at seed time (first start), never to wall-clock literals. Tests,
+  the demo, and docs must derive dates from `SEED_DATES` (exported from
+  `lib/seed-data.js`, along with `addMonths`/`addDays` helpers) or from
+  explicit store mutations (capture → mutate → restore) — never from
+  hardcoded dates. Re-anchoring requires deleting `data/`.
 - The four `npm audit` moderates are in the c8 dev-dependency chain (glob /
   minimatch via test-exclude), matching petshop's pin. They are dev-only DoS
   advisories with no non-breaking fix; do not downgrade c8.
