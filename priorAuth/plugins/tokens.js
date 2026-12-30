@@ -43,10 +43,12 @@ export function parseBearerHeader(header) {
   return match[1].trim();
 }
 
-// Verify an access token and return its payload. Any failure is a generic
-// 401 — we never reveal which check failed (user enumeration / probing).
-export async function verifyAccessToken(header) {
-  const token = parseBearerHeader(header);
+// Verify a RAW (header-less) JWT and return its payload. The bearer-surface
+// wrapper (verifyAccessToken) adds header parsing; the IdP revocation
+// endpoint uses the raw form because the token arrives in the JSON body.
+// Any failure is a generic 401 — we never reveal which check failed
+// (user enumeration / probing).
+export async function verifyRawToken(token) {
   let payload;
   try {
     ({ payload } = await jwtVerify(token, getJwksSet(), {
@@ -72,7 +74,13 @@ export async function verifyAccessToken(header) {
   return payload;
 }
 
+export async function verifyAccessToken(header) {
+  const token = parseBearerHeader(header);
+  return verifyRawToken(token);
+}
+
 export default {
   parseBearerHeader,
   verifyAccessToken,
+  verifyRawToken,
 };

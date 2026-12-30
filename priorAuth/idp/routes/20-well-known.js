@@ -21,6 +21,7 @@ router.get('/openid-configuration', (req, res) => {
   res.json({
     issuer: base,
     token_endpoint: `${base}/token`,
+    revocation_endpoint: `${base}/revoke`,
     jwks_uri: `${base}/.well-known/jwks.json`,
     scopes_supported: [...new Set(Object.values(SCOPES_BY_ROLE).flat())],
     id_token_signing_alg_values_supported: ['ES256'],

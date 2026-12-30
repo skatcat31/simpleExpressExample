@@ -27,6 +27,7 @@ export const COLLECTION_NAMES = [
   'claims',
   'claimResponses',
   'subscriptions',
+  'revokedTokens',
 ];
 
 function encodeKey(key) {

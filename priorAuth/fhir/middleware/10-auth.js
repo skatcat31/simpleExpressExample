@@ -2,15 +2,18 @@
 //
 // Runs before every FHIR route except the public CapabilityStatement:
 //   1. cryptographically verify the ES256 bearer token (plugins/tokens.js);
-//   2. load the account and require it to be active, with the token's role
+//   2. check the revocation denylist (POST /idp/revoke) — a revoked token
+//      stops working immediately even though JWTs are otherwise stateless;
+//   3. load the account and require it to be active, with the token's role
 //      and link claims still matching the account record;
-//   3. re-verify the claimed organizational links against the CURRENT store
+//   4. re-verify the claimed organizational links against the CURRENT store
 //      state — claims are hints, the store is truth. A provider whose
 //      office link was terminated in the store is rejected on the very next
 //      request, with no cache to invalidate.
 //
-// Failure semantics: 401 = bad/expired/stale token, 403 = valid token but
-// the claimed identity no longer holds (link terminated, account disabled).
+// Failure semantics: 401 = bad/expired/stale/revoked token, 403 = valid
+// token but the claimed identity no longer holds (link terminated, account
+// disabled).
 
 import { HttpError } from '../../lib/errors.js';
 import { SCOPES_BY_ROLE } from '../../lib/config.js';
@@ -40,6 +43,15 @@ export default {
       }
 
       const payload = await verifyAccessToken(req.get('authorization'));
+
+      // Revocation denylist (POST /idp/revoke): jti is denylisted until the
+      // token's natural expiry. Checked after signature verification, so only
+      // tokens the IdP actually signed can ever be on this list. (verifyRawToken
+      // guarantees a non-empty jti.)
+      if (await store.has('revokedTokens', payload.jti)) {
+        await auditFailure(payload, 'revoked');
+        throw new HttpError(401, 'Token has been revoked', { issueCode: 'unknown' });
+      }
 
       const account = await store.get('accounts', payload.sub);
       if (!account || account.status !== 'active') {
