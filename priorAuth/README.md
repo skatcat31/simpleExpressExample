@@ -722,6 +722,7 @@ PA_ENC_KEY=<old> PA_NEW_KEY=<new> DATA_DIR=... npm run rotate-key [-- --dry-run]
 ```bash
 npm test               # node --test — 20 files, one boot per file
 npm run test:coverage  # c8 with 90% gates on statements/branches/functions/lines
+npm run lint           # ESLint 9 flat config (minimal recommended ruleset)
 ```
 
 Test conventions: `test/helpers.js` `bootApp()` sets the environment (ephemeral

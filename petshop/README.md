@@ -380,6 +380,7 @@ placed under `app.locals.plugins`.
 ```bash
 npm test
 npm run test:coverage
+npm run lint
 ```
 
 The suite uses Node's built-in test runner and temporary `DATA_DIR` directories,
@@ -392,9 +393,10 @@ a storage restart.
 
 `npm run test:coverage` uses c8 and fails when statements, branches, functions,
 or lines fall below **90%**. It writes a text report and `coverage/lcov.info`.
+`npm run lint` runs ESLint 9 (flat config, minimal recommended ruleset).
 The GitHub Actions workflow in `.github/workflows/ci.yml` runs the tests on
-Node.js 20, 22, and 24, runs the coverage gate on Node.js 24, and uploads the
-lcov report as a build artifact.
+Node.js 20, 22, and 24, runs the coverage gate and lint on Node.js 24, and
+uploads the lcov report as a build artifact.
 
 ## Environment variables
 
