@@ -122,7 +122,11 @@ network service — storage is encrypted files under the gitignored `data/`.
   certType 3) cancels EVERY stored item regardless of what the bundle lists
   (§spec-67) and needs no per-item certificationType. `billablePeriod` is
   optional (conf-14): a claim with no dates anywhere skips the date-based
-  checks instead of answering 4xx.
+  checks instead of answering 4xx. Cancellation is monotonic: no update path
+  removes a sequence from `state.cancelledItems` or re-adjudicates a
+  cancelled item — the changed-items loop rejects cancelled sequences with a
+  400, and items without an update marker are never written, so a later
+  update cannot resurrect them (`test/hardening.test.js` pins it).
 - **Subscriptions are topic-fixed, org-filtered, creator-scoped.** Every
   Subscription must conform to the PAS Subscription profile (§spec-57):
   `criteria` is the fixed PAS topic canonical, the org filter is REQUIRED
@@ -200,6 +204,14 @@ network service — storage is encrypted files under the gitignored `data/`.
   coverage semantics, Coverage/identifier consistency). It was written
   red-first against the pre-hardening code; keep it green when touching auth
   or claim routes.
+- `test/hardening.test.js` pins the user-behavior/data-integrity layer:
+  cancelled items survive later updates (no resurrection), resubmissions stay
+  distinct requests, cancelled claims refuse FAM attachments, members are
+  scope-denied on subscriptions on every interaction, deleted member records
+  fail closed via the auth middleware (403, not route 404s), duplicated search
+  params answer 400, and the 64kb body limit holds on $review,
+  $submit-attachment, and Subscription. Keep it green when touching claim,
+  update, review, task, or subscription routes.
 
 ## Gotchas
 

@@ -7,7 +7,8 @@
 //
 //   token → $submit (attachment) → $review (units + reason, If-Match) →
 //   stale-ETag 412 → $inquiry (attachments) → ClaimUpdate via Claim.related →
-//   member search _count/page → Subscription + webhook receipt → revoke → 401
+//   member search _count/page → Subscription + IG-format webhook receipt →
+//   revoke → 401 → FAM (pend → Task → $submit-attachment → $inquiry)
 //
 // Exits nonzero if any step fails. The temp data dir is always removed.
 //
@@ -308,7 +309,7 @@ async function main() {
     return call('POST', '/fhir/R4/Claim/$submit', { token, body: bundle });
   }
 
-  async function waitForAuditAction(action, timeoutMs = 5000) {
+  async function waitForAuditEntry(predicate, timeoutMs = 5000) {
     const { decryptString } = await import('../plugins/crypto.js');
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
@@ -318,15 +319,16 @@ async function main() {
           .split('\n')
           .filter(Boolean)
           .map((line) => JSON.parse(decryptString(line)));
-        if (entries.some((entry) => entry.action === action)) {
-          return true;
+        const found = entries.find(predicate);
+        if (found) {
+          return found;
         }
       } catch {
         // Audit file not written yet.
       }
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
-    return false;
+    return null;
   }
 
   try {
@@ -351,8 +353,12 @@ async function main() {
     const claimId = claimEntry?.id;
     step('2. $submit (Claim + attachments)', submitted.status === 201 && Boolean(claimId), `claim ${claimId ?? 'missing'}`);
 
-    // A second claim so the member search has something to paginate.
+    // A second claim so the member search has something to paginate — and
+    // so the FAM flow (step 11) has a claim left to pend.
     const second = await submit(foster, buildSubmitBundle({ date: '2027-02-16', code: '70551' }));
+    const secondClaimId = second.json?.entry?.find(
+      (entry) => entry.resource?.resourceType === 'Claim',
+    )?.resource.id;
     step('3. second $submit (for pagination)', second.status === 201);
 
     // 4. $review with a modify decision (partial-quantity approval is the
@@ -494,15 +500,25 @@ async function main() {
     });
     // The ClaimUpdate re-pended the claim; approving again notifies the
     // subscription, and the demo webhook records receipt in the audit log.
+    // The webhook audits ONLY after validating the IG notification shape —
+    // a history Bundle wrapping a Parameters resource and the full PAS
+    // Response Bundle (§spec-61) — and the audit entry names the delivered
+    // ClaimResponse. So this step proves delivery AND IG format in one.
     const reapproved = await call('POST', `/fhir/R4/Claim/${claimId}/$review`, {
       token: meridian,
       body: { decision: 'approve', note: 'Final approval.' },
     });
-    const received = await waitForAuditAction('subscription.notify.received');
+    const notification = await waitForAuditEntry(
+      (entry) => entry.action === 'subscription.notify.received',
+    );
+    const igShapeOk =
+      Boolean(notification) &&
+      notification.resourceType === 'ClaimResponse' &&
+      notification.resourceId === reapproved.json?.id;
     step(
-      '9. Subscription + webhook receipt',
-      subscription.status === 201 && reapproved.status === 200 && received,
-      received ? 'delivery audited' : 'no delivery seen',
+      '9. Subscription + IG-format notification receipt',
+      subscription.status === 201 && reapproved.status === 200 && igShapeOk,
+      igShapeOk ? `delivered ClaimResponse ${notification.resourceId}` : 'no well-shaped delivery seen',
     );
 
     // 10. Token revocation: the member token stops working immediately.
@@ -511,6 +527,56 @@ async function main() {
     step(
       '10. revoke → immediate 401',
       revoked.status === 200 && revoked.json?.revoked === true && afterRevoke.status === 401,
+    );
+
+    // 11. FAM (additional information flow, §ainfo-1..7): pend the second
+    // claim with an attachment request → the payer's $review creates a PAS
+    // Task → the provider completes it via $submit-attachment → the
+    // attachment surfaces in $inquiry. (Revocation in step 10 hit only the
+    // member token; provider/payer tokens are unaffected.)
+    const famReview = await call('POST', `/fhir/R4/Claim/${secondClaimId}/$review`, {
+      token: meridian,
+      body: {
+        items: [{ sequence: 1, decision: 'pended', attachmentRequests: [{ code: '11526-1' }] }],
+      },
+    });
+    const taskList = await call('GET', '/fhir/R4/Task', { token: foster });
+    const famTask = (taskList.json?.entry ?? [])
+      .map((entry) => entry.resource)
+      .find((task) => task.reasonReference?.reference === `Claim/${secondClaimId}`);
+    const attachment = famTask
+      ? await call('POST', `/fhir/R4/Task/${famTask.id}/$submit-attachment`, {
+          token: foster,
+          body: {
+            resourceType: 'DocumentReference',
+            status: 'current',
+            type: { coding: [{ system: 'http://loinc.org', code: '11526-1' }] },
+          },
+        })
+      : null;
+    const famInquiry = await call('POST', '/fhir/R4/Claim/$inquiry', {
+      token: foster,
+      body: {
+        resourceType: 'Bundle',
+        type: 'collection',
+        entry: [
+          {
+            fullUrl: `urn:uuid:${randomUUID()}`,
+            resource: { resourceType: 'Claim', id: secondClaimId },
+          },
+        ],
+      },
+    });
+    const famTypes = (famInquiry.json?.entry ?? []).map((entry) => entry.resource?.resourceType);
+    step(
+      '11. FAM: pend → Task → $submit-attachment → $inquiry',
+      famReview.status === 200 &&
+        famTask?.status === 'requested' &&
+        attachment?.status === 200 &&
+        attachment.json?.status === 'completed' &&
+        famInquiry.status === 200 &&
+        famTypes.includes('DocumentReference'),
+      famTask ? `task ${famTask.id.slice(0, 8)}… completed` : 'no task created',
     );
   } catch (error) {
     step('demo run', false, error.message);

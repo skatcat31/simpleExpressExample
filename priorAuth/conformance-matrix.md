@@ -166,5 +166,11 @@ out of example scope) · ➖ not applicable (client-side rule or note).
 - **M6 — docs:** ✅ DONE — spec-4 HRex mapping (`HRex-mapping.md`), README
   deviations expanded, AGENTS.md validator-pipeline invariant, CapabilityStatement
   §spec-55/56 documentation.
-- **M7 — user-behavior hardening + quality:** cross-surface isolation tests (incl. new
-  FAM/Task/subscription surfaces), data-integrity invariants, coverage gates, demo.
+- **M7 — user-behavior hardening + quality:** ✅ DONE — cross-surface isolation
+  (hardening.test.js: cross-payer $review, member × subscriptions, member-record
+  fail-closed) on top of fam.test.js's Task/$submit-attachment coverage; data
+  integrity (no cancelled-item resurrection, duplicate submissions distinct,
+  64kb limit on $review/$submit-attachment/Subscription, modify-without-quantity);
+  coverage gates green (242 tests, ≥97% branches everywhere); demo extended (FAM
+  flow + IG-format notification receipt); CI Node 20/22/24 verified. The four
+  `npm audit` moderates remain the documented dev-only c8-chain advisories.
