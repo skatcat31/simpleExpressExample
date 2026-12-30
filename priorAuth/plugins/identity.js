@@ -135,14 +135,20 @@ export async function getPlansForPayer(payerOrgId) {
   return plans.filter((plan) => plan.payerOrgId === payerOrgId);
 }
 
-// Map a bundle Patient identifier value (e.g. MB-MER-0001) to a member.
-export async function findMemberByMemberIdValue(value) {
-  if (typeof value !== 'string' || value === '') {
+// Map a bundle Patient identifier (system AND value) to a member. Both parts
+// must match a seeded member-id slice: a value alone is not an identifier —
+// different systems can carry colliding values (MRNs and the like), and
+// matching on value only would let a wrong-system identifier resolve to a
+// member.
+export async function findMemberByMemberId(system, value) {
+  if (typeof system !== 'string' || system === '' || typeof value !== 'string' || value === '') {
     return undefined;
   }
   const members = await store.list('members');
   return members.find((member) =>
-    (member.memberIds ?? []).some((slice) => slice.value === value),
+    (member.memberIds ?? []).some(
+      (slice) => slice.system === system && slice.value === value,
+    ),
   );
 }
 
@@ -192,7 +198,7 @@ export default {
   resolvePaySpan,
   resolvePaySpanForProduct,
   getPlansForPayer,
-  findMemberByMemberIdValue,
+  findMemberByMemberId,
   memberHasPayerSlice,
   findProductByServiceCode,
   hasScope,

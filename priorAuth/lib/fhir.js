@@ -33,6 +33,17 @@ export function fhirId() {
   return randomUUID(); // valid FHIR id character set
 }
 
+// FHIR element-id production, minus the two dot-shapes that are never real
+// resource ids in practice ('.' and '..'): those are path-traversal payloads,
+// and letting them reach the store layer would surface as a 500 (the store
+// rejects such keys) instead of a clean 404/400. Route guards and the patient
+// search parameter use this; bundle-internal ids keep the plain FHIR regex.
+const FHIR_ID_RE = /^[A-Za-z0-9-.]{1,64}$/;
+
+export function isSafeId(value) {
+  return typeof value === 'string' && FHIR_ID_RE.test(value) && value !== '.' && value !== '..';
+}
+
 export function nowIso() {
   return new Date().toISOString();
 }
@@ -110,6 +121,7 @@ export default {
   EXTENSION_CERTIFICATION_TYPE,
   ALLOWED_BUNDLE_RESOURCE_TYPES,
   fhirId,
+  isSafeId,
   nowIso,
   meta,
   reference,

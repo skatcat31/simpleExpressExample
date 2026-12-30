@@ -10,8 +10,9 @@
 
 import { Router } from 'express';
 import Ajv from 'ajv';
+import { publicBaseUrl } from '../../lib/config.js';
 import { HttpError } from '../../lib/errors.js';
-import { fhirId, nowIso } from '../../lib/fhir.js';
+import { fhirId, isSafeId, nowIso } from '../../lib/fhir.js';
 import { searchBundle } from '../../lib/pas.js';
 import audit from '../../plugins/audit.js';
 import identity from '../../plugins/identity.js';
@@ -29,13 +30,7 @@ const subscriptionSchema = ajv.compile({
   additionalProperties: false,
 });
 
-const ID_RE = /^[A-Za-z0-9-.]{1,64}$/;
-
 const router = Router();
-
-function baseUrl(req) {
-  return `${req.protocol}://${req.get('host')}`;
-}
 
 // Allowed endpoint origins: PA_PUBLIC_BASE_URL (when set) plus the local
 // origins implied by PORT. Read lazily so tests can point it at an ephemeral
@@ -130,7 +125,7 @@ router.get('/', async (req, res, next) => {
     identity.requireScope(auth, 'pa.subscribe');
     const all = await store.list('subscriptions');
     const mine = all.filter((record) => record.state.createdBy === auth.account.id);
-    res.json(searchBundle(mine.map((record) => record.resource), baseUrl(req)));
+    res.json(searchBundle(mine.map((record) => record.resource), publicBaseUrl()));
   } catch (error) {
     next(error);
   }
@@ -141,7 +136,7 @@ router.get('/:id', async (req, res, next) => {
     const auth = req.auth;
     identity.requireScope(auth, 'pa.subscribe');
     const id = req.params.id;
-    if (!ID_RE.test(id)) {
+    if (!isSafeId(id)) {
       throw new HttpError(404, 'Subscription not found');
     }
     const record = await store.get('subscriptions', id);
@@ -159,7 +154,7 @@ router.delete('/:id', async (req, res, next) => {
     const auth = req.auth;
     identity.requireScope(auth, 'pa.subscribe');
     const id = req.params.id;
-    if (!ID_RE.test(id)) {
+    if (!isSafeId(id)) {
       throw new HttpError(404, 'Subscription not found');
     }
     const record = await store.get('subscriptions', id);

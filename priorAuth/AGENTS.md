@@ -29,6 +29,32 @@ network service — storage is encrypted files under the gitignored `data/`.
 - **Encryption is fail-closed.** Never make `PA_ENC_KEY` optional, never write
   unencrypted records, and never silently replace a corrupt IdP signing key
   (`idp/plugins/signing.js` fails loudly on purpose).
+- **ClaimUpdates bind to the stored claim.** The update bundle's patient and
+  insurer must equal the stored claim's member/payer (`bindUpdateIdentity` in
+  `fhir/routes/20-claim.js`), and changed items are re-validated against the
+  STORED member/plan (`validateUpdatedItems`), never the bundle's asserted
+  context. Do not route updates back through `resolveClaimContext` — that was
+  the context-swap vulnerability (`test/authorization.test.js` pins it).
+- **Cancel skips coverage on purpose.** `certificationType=3` keeps identity
+  re-verification, office ownership, and denied/cancelled 409s, but skips
+  coverage/pay-span re-validation (lapsed coverage is a primary reason to
+  withdraw). Item updates keep full coverage validation. Don't "unify" the
+  two paths.
+- **Office-level updates, actor audited.** Any practitioner at the owning
+  office may update/cancel (X12 278 trading-partner model); the provider stays
+  bound to the authenticated submitter and the audit entry records the actual
+  actor. This is intended (documented deviation), not a bug.
+- **Scope ceiling is fail-closed.** `fhir/middleware/10-auth.js` rejects tokens
+  whose `scope` claim exceeds `SCOPES_BY_ROLE[role]` with 401; subsets stay
+  valid. Don't relax it to a per-route check.
+- **Never echo the Host header.** Response `fullUrl`s come from
+  `publicBaseUrl()` (`lib/config.js`: `PA_PUBLIC_BASE_URL`, else PORT-derived
+  localhost). Same for anything derived from request-supplied origins.
+- **Member identifiers match on (system, value).** `identity.findMemberByMemberId`
+  requires both; a bare value lookup was an identifier-collision vulnerability.
+- **Route ids go through `isSafeId`** (`lib/fhir.js`): the FHIR id regex plus
+  rejection of `.`/`..`, so traversal shapes answer 404/400 instead of
+  surfacing store-layer 500s. The `patient` search parameter uses it too.
 - **Identity links are seed-only.** No endpoint may mutate
   provider↔office, office↔plan, or member↔pay-span records. Tests mutate the
   store directly to prove per-request re-verification reacts.
@@ -62,6 +88,11 @@ network service — storage is encrypted files under the gitignored `data/`.
   kill writes no V8 coverage).
 - Uncovered-line maps drift after every source edit — re-derive them from the
   current files before writing targeted tests.
+- `test/authorization.test.js` pins the attack surface (traversal, Host-header
+  injection, scope ceiling, ClaimUpdate context swap, cancel-vs-update
+  coverage semantics, Coverage/identifier consistency). It was written
+  red-first against the pre-hardening code; keep it green when touching auth
+  or claim routes.
 
 ## Gotchas
 

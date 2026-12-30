@@ -191,6 +191,14 @@ Re-submit `$submit` with the same `Claim.id`; items carry PAS extensions
 (`infoChanged` / `infoCancelled`, or `certificationType=3` to cancel the whole
 request). Updates answer `200`. Denied/cancelled claims cannot be updated (`409`).
 
+Updates are bound to the **stored** claim: the bundle's patient/insurer must
+match the claim's member/payer, and changed items are re-validated against the
+stored member and plan (current store state). A bundle that validates for a
+different member or payer is rejected (`400`) even within the same office.
+Any practitioner at the owning office may submit the update — the audit trail
+records the actual actor. Cancels skip coverage re-validation on purpose
+(lapsed coverage is a primary reason to withdraw a request).
+
 ### 6. Subscriptions and the demo webhook
 
 ```bash
@@ -265,11 +273,26 @@ plain JSON.
 
 - **Identity verification.** ES256-only allowlist; issuer, audience, expiry, and
   signature verified on every request against the configured JWKS (cached 60s).
-  Only `jti`, `sub`, `role`, and `scope` are required claims.
+  Only `jti`, `sub`, `role`, and `scope` are required claims. A token whose
+  `scope` claim exceeds its role's scope map is rejected `401` (fail-closed
+  ceiling against a compromised or misconfigured issuer); downgraded subsets
+  stay valid.
 - **Per-request re-verification.** Token link claims are hints. Every request
   re-reads provider↔office, office↔plan, and member↔pay-span records from the
   store; a deleted or terminated link invalidates outstanding tokens
   immediately.
+- **ClaimUpdate identity binding.** An update bundle is re-verified against
+  the store and must bind to the stored claim's member and payer — a bundle
+  valid for member M1 can never mutate M2's claim, and changed items are
+  re-validated against the stored member/plan, not the bundle's asserted
+  context. The provider stays bound to the authenticated submitter; office-
+  level authorization lets a colleague at the owning office act, audited as
+  the actual actor.
+- **Identifier and coverage consistency.** Member identifiers match on
+  (system, value) — a coincidental value under another system resolves to
+  nothing. On new submissions, every `Claim.insurance[].coverage` must resolve
+  to a Coverage resource whose beneficiary is the claim's patient and whose
+  payor includes the claim's insurer.
 - **Encryption at rest.** AES-256-GCM, fail-closed on `PA_ENC_KEY`.
 - **Passwords.** scrypt with a constant work factor even for unknown usernames
   (dummy verify) so timing cannot enumerate users.
@@ -280,11 +303,16 @@ plain JSON.
 - **Rate limiting.** Per-IP token endpoint (10/min) and global (300/min), both
   env-tunable; `429` + `Retry-After`.
 - **SSRF guard.** Subscription endpoints restricted to the server's own origin.
+- **Configured origin.** Response `fullUrl`s are built from `PA_PUBLIC_BASE_URL`
+  (or `PORT`-derived localhost) — the request's `Host` header is never echoed
+  into responses or delivered data.
 - **Headers.** Security headers middleware (`x-content-type-options`,
   `x-frame-options`, etc.); `x-powered-by` disabled.
 - **Input validation.** Ajv schemas on every request body; strict bundle
   validation for `$submit` (FHIR id shape, reference resolution, required
-  fields).
+  fields). Route `:id` parameters and the `patient` search parameter are
+  checked against a traversal-safe id shape (dot-only ids like `..` rejected)
+  before they can reach the store layer.
 
 ### HIPAA alignment (this example, not legal advice)
 
@@ -296,8 +324,9 @@ plain JSON.
 
 ### OWASP practices
 
-- Broken Access Control: role+scope checks on every route, existence-hiding 404s,
-  per-request link re-verification.
+- Broken Access Control: role+scope checks on every route (with a fail-closed
+  per-role scope ceiling), existence-hiding 404s, per-request link
+  re-verification, ClaimUpdate identity binding to the stored claim.
 - Cryptographic Failures: AES-256-GCM at rest, ES256 JWTs, scrypt passwords.
 - Injection: no dynamic query building (file store keyed by id), Ajv-validated
   bodies, no `eval`/shell interpolation anywhere.
@@ -312,6 +341,21 @@ plain JSON.
 - **`$review` is example-specific.** PAS v2.2.1 has no standard decision
   operation (payer backends are black boxes). This example adds
   `POST /Claim/{id}/$review`, declared as an extension in the CapabilityStatement.
+- **Office-level updates/cancels.** Any practitioner at the submitting office
+  may update or cancel its claims (bound to the claim's member/payer, audited
+  as the actual actor). This follows the X12 278 trading-partner model — the
+  provider *organization* is the submitting party — and the IG's profiling of
+  `Claim.provider` as Requestor Organization; the IG never restricts updates
+  by individual user.
+- **Cancels skip coverage re-validation.** `certificationType=3` keeps
+  identity re-verification, office ownership, and the denied/cancelled 409
+  rules, but does not require live coverage: lapsed coverage is a primary
+  reason to withdraw a request, and neither PAS nor X12 278 conditions
+  cancellation on coverage validity. Item updates keep full coverage
+  validation against the stored claim.
+- **Update targeting via `Claim.id`.** ClaimUpdates identify the target claim
+  by carrying its `Claim.id` (simplified); the IG's full pattern chains the
+  update through `Claim.related` references to the original request.
 - **Plan tie-break.** When multiple plans could match, the resolver prefers
   plans where the submitting office has active participation over service-date
   ordering, then falls back to lexicographic plan id. (The IG leaves plan
@@ -327,7 +371,7 @@ plain JSON.
 ## Tests
 
 ```bash
-npm test               # node --test — 12 files, one boot per file
+npm test               # node --test — 13 files, one boot per file
 npm run test:coverage  # c8 with 90% gates on statements/branches/functions/lines
 ```
 

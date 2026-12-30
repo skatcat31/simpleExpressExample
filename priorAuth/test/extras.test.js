@@ -96,7 +96,7 @@ test('searches without the read scope are refused', async () => {
     sub: 'acct-alice',
     role: 'member',
     member: 'member-alice',
-    scope: 'pa.review',
+    scope: '',
   });
   let res = await request(env.baseUrl, '/fhir/R4/Claim', { token });
   assert.equal(res.status, 403);

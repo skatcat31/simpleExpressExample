@@ -30,7 +30,7 @@ const rateLimit = (await import('../middleware/30-rate-limit.js')).default;
 const notFound = (await import('../middleware/80-not-found.js')).default;
 const mainErrors = (await import('../middleware/90-errors.js')).default;
 const fhirErrors = (await import('../fhir/middleware/90-errors.js')).default;
-const { buildSubmitBundle } = await import('./helpers.js');
+const { buildSubmitBundle, MEMBER_ID_SYSTEM } = await import('./helpers.js');
 
 after(async () => {
   await rm(tmpRoot, { recursive: true, force: true });
@@ -214,6 +214,7 @@ test('config.js: issuer/jwksUrl fall back to PORT when env is unset', () => {
     IDP_ISSUER: process.env.IDP_ISSUER,
     IDP_JWKS_URL: process.env.IDP_JWKS_URL,
     PORT: process.env.PORT,
+    PA_PUBLIC_BASE_URL: process.env.PA_PUBLIC_BASE_URL,
   };
   try {
     delete process.env.IDP_ISSUER;
@@ -227,6 +228,17 @@ test('config.js: issuer/jwksUrl fall back to PORT when env is unset', () => {
     assert.equal(config.isFhirPath('/fhir/R4/Claim'), true);
     assert.equal(config.isFhirPath('/idp/token'), false);
     assert.equal(config.isFhirPath(undefined), false);
+
+    // publicBaseUrl: the configured origin wins (path/query stripped); a
+    // misconfigured value falls back to the PORT-derived localhost origin —
+    // never the request's Host header.
+    process.env.PA_PUBLIC_BASE_URL = 'https://pas.example.org/base/path';
+    assert.equal(config.publicBaseUrl(), 'https://pas.example.org');
+    process.env.PA_PUBLIC_BASE_URL = 'not a url';
+    assert.equal(config.publicBaseUrl(), 'http://localhost:3000');
+    process.env.PORT = '4321';
+    assert.equal(config.publicBaseUrl(), 'http://localhost:4321');
+    delete process.env.PA_PUBLIC_BASE_URL;
   } finally {
     for (const [key, value] of Object.entries(saved)) {
       if (value === undefined) {
@@ -478,9 +490,15 @@ test('identity.js: member and product lookups', async () => {
   assert.equal(acct.username, 'dr.foster');
   assert.equal(acct.role, 'provider');
   assert.equal(await identity.getAccount('no-such-account'), undefined);
-  assert.equal(await identity.findMemberByMemberIdValue(''), undefined);
-  assert.equal(await identity.findMemberByMemberIdValue(12345), undefined);
-  const alice = await identity.findMemberByMemberIdValue('MB-MER-0001');
+  assert.equal(await identity.findMemberByMemberId('', 'MB-MER-0001'), undefined);
+  assert.equal(await identity.findMemberByMemberId(12345, 'MB-MER-0001'), undefined);
+  assert.equal(await identity.findMemberByMemberId(MEMBER_ID_SYSTEM, ''), undefined);
+  // A value alone is not an identifier: a wrong-system match must not resolve.
+  assert.equal(
+    await identity.findMemberByMemberId('http://hospital.example/mrn', 'MB-MER-0001'),
+    undefined,
+  );
+  const alice = await identity.findMemberByMemberId(MEMBER_ID_SYSTEM, 'MB-MER-0001');
   assert.equal(alice.id, 'member-alice');
   assert.equal(identity.memberHasPayerSlice(alice, 'org-meridian'), true);
   assert.equal(identity.memberHasPayerSlice(alice, 'org-nowhere'), false);

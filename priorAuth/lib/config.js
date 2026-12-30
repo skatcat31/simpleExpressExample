@@ -23,6 +23,24 @@ export function jwksUrl() {
   return process.env.IDP_JWKS_URL || `${issuer()}/.well-known/jwks.json`;
 }
 
+// The origin this server publishes in responses (search-bundle fullUrls).
+// Never derived from the request's Host header: a hostile Host must not be
+// echoed back into responses or delivered webhooks. Read lazily so tests can
+// point it at an ephemeral port after listening.
+export function publicBaseUrl() {
+  const base = process.env.PA_PUBLIC_BASE_URL;
+  if (typeof base === 'string' && base !== '') {
+    try {
+      return new URL(base).origin;
+    } catch {
+      // Misconfigured base URL: fall through to the PORT-derived origin.
+    }
+  }
+  const port = Number.parseInt(process.env.PORT ?? '', 10);
+  const effectivePort = Number.isSafeInteger(port) && port > 0 ? port : 3000;
+  return `http://localhost:${effectivePort}`;
+}
+
 // The FHIR sub-app is mounted at /fhir/R4; error handling uses this to decide
 // between OperationOutcome and plain JSON error bodies.
 export function isFhirPath(url) {
@@ -36,5 +54,6 @@ export default {
   issuer,
   audience,
   jwksUrl,
+  publicBaseUrl,
   isFhirPath,
 };

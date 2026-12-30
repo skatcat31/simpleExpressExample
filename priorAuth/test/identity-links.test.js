@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import {
+  MEMBER_ID_SYSTEM,
   MEMBER_VALUES,
   bootApp,
   buildSubmitBundle,
@@ -116,10 +117,16 @@ test('resolvePaySpanForProduct: product-restricted spans apply only to their pro
 // --- unit: member lookups ------------------------------------------------------
 
 test('member identifier lookups', async () => {
-  const lena = await identity.findMemberByMemberIdValue(MEMBER_VALUES['member-lena']);
+  const lena = await identity.findMemberByMemberId(MEMBER_ID_SYSTEM, MEMBER_VALUES['member-lena']);
   assert.equal(lena.id, 'member-lena');
-  assert.equal(await identity.findMemberByMemberIdValue('MB-NOPE'), undefined);
-  assert.equal(await identity.findMemberByMemberIdValue(''), undefined);
+  assert.equal(await identity.findMemberByMemberId(MEMBER_ID_SYSTEM, 'MB-NOPE'), undefined);
+  assert.equal(await identity.findMemberByMemberId(MEMBER_ID_SYSTEM, ''), undefined);
+  // System and value must BOTH match: a coincidental value under another
+  // system resolves to nothing.
+  assert.equal(
+    await identity.findMemberByMemberId('http://hospital.example/mrn', MEMBER_VALUES['member-lena']),
+    undefined,
+  );
 
   const alice = await identity.getMember('member-alice');
   assert.ok(identity.memberHasPayerSlice(alice, 'org-meridian'));

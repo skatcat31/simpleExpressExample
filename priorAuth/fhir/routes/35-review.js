@@ -11,6 +11,7 @@
 import { Router } from 'express';
 import Ajv from 'ajv';
 import { HttpError } from '../../lib/errors.js';
+import { isSafeId } from '../../lib/fhir.js';
 import {
   REVIEW_APPROVED,
   REVIEW_DENIED,
@@ -53,8 +54,6 @@ const DECISION_TO_REVIEW = {
   pended: REVIEW_PENDED,
 };
 
-const ID_RE = /^[A-Za-z0-9-.]{1,64}$/;
-
 const router = Router();
 
 router.post('/:id/$review', async (req, res, next) => {
@@ -63,7 +62,7 @@ router.post('/:id/$review', async (req, res, next) => {
     identity.requireScope(auth, 'pa.review');
 
     const id = req.params.id;
-    if (!ID_RE.test(id)) {
+    if (!isSafeId(id)) {
       throw new HttpError(404, 'Claim not found');
     }
     const record = await store.get('claims', id);

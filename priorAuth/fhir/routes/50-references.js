@@ -15,7 +15,7 @@
 
 import { Router } from 'express';
 import { HttpError } from '../../lib/errors.js';
-import { meta } from '../../lib/fhir.js';
+import { isSafeId, meta } from '../../lib/fhir.js';
 import identity from '../../plugins/identity.js';
 import store from '../../plugins/store.js';
 
@@ -24,7 +24,7 @@ const router = Router();
 const NPI_SYSTEM = 'http://hl7.org/fhir/us/core/StructureDefinition/us-core-npi';
 
 function requireId(param) {
-  if (!/^[A-Za-z0-9-.]{1,64}$/.test(param)) {
+  if (!isSafeId(param)) {
     throw new HttpError(404, 'Resource not found');
   }
   return param;

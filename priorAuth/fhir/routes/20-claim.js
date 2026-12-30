@@ -6,15 +6,22 @@
 //   insurer -> payer organization; member pay span active over every
 //   service date; service code is a product of the resolved plan; office
 //   participates in the resolved plan. Claims are hints; the store is truth.
+//
+// ClaimUpdates are bound to the STORED claim, not the bundle's asserted
+// context: the update bundle's patient/insurer must equal the stored claim's,
+// and changed items are re-validated against the stored member/plan. A
+// bundle that validates for member M1 can therefore never mutate M2's claim.
 
 import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
+import { publicBaseUrl } from '../../lib/config.js';
 import {
   EXTENSION_CERTIFICATION_TYPE,
   EXTENSION_INFO_CANCELLED,
   EXTENSION_INFO_CHANGED,
   getExtension,
   hasExtension,
+  isSafeId,
   nowIso,
   resolveReference,
 } from '../../lib/fhir.js';
@@ -37,20 +44,20 @@ import audit from '../../plugins/audit.js';
 import identity from '../../plugins/identity.js';
 import store from '../../plugins/store.js';
 
-const ID_RE = /^[A-Za-z0-9-.]{1,64}$/;
-const MEMBER_ID_SYSTEM = 'http://example.org/fhir/member-id';
 const NPI_SYSTEM = 'http://hl7.org/fhir/us/core/StructureDefinition/us-core-npi';
 
 const router = Router();
 
-function baseUrl(req) {
-  return `${req.protocol}://${req.get('host')}`;
-}
-
-function patientIdentifierValue(patientResource) {
-  const identifiers = patientResource?.identifier ?? [];
-  const preferred = identifiers.find((identifier) => identifier?.system === MEMBER_ID_SYSTEM);
-  return (preferred ?? identifiers[0])?.value;
+// Resolve the bundle Patient to a member by (system, value) pairs: a member
+// id is only meaningful together with its issuing system.
+async function findPatientMember(patientResource) {
+  for (const identifier of patientResource?.identifier ?? []) {
+    const member = await identity.findMemberByMemberId(identifier?.system, identifier?.value);
+    if (member) {
+      return member;
+    }
+  }
+  return undefined;
 }
 
 async function resolvePractitionerResource(resource) {
@@ -115,7 +122,53 @@ function parsePatientParam(value) {
   if (id.includes('/')) {
     throw new HttpError(400, 'patient search parameter must reference a Patient');
   }
+  // Traversal shapes ('..', '.', separators, NUL, over-length) are rejected
+  // here rather than falling through to an empty result set or a 500.
+  if (!isSafeId(id)) {
+    throw new HttpError(400, 'patient search parameter must be a valid FHIR id');
+  }
   return id;
+}
+
+// Per-item product + coverage check, then office participation in the plan
+// over all service dates. Shared by new submissions (plan resolved from the
+// bundle's member/payer) and ClaimUpdates (the stored claim's plan): items
+// are always validated against current store state, never against the
+// bundle's asserted context alone.
+async function validateItemsAgainstPlan(memberId, plan, officeId, claim) {
+  for (const item of claim.item) {
+    const coding = item.productOrService?.coding?.[0];
+    const product = await identity.findProductByServiceCode(plan.id, coding?.code);
+    if (!product) {
+      throw new HttpError(
+        400,
+        `Service code ${coding?.code ?? '?'} is not a product of the resolved plan`,
+        { issueCode: 'invariant' },
+      );
+    }
+    for (const date of itemServiceDates(item).length > 0
+      ? itemServiceDates(item)
+      : [claim.billablePeriod.start]) {
+      const span = await identity.resolvePaySpanForProduct(memberId, plan.id, date, product.id);
+      if (!span) {
+        throw new HttpError(
+          400,
+          `No active coverage for service code ${coding?.code} on ${date}`,
+          { issueCode: 'invariant' },
+        );
+      }
+    }
+  }
+
+  for (const date of collectServiceDates(claim)) {
+    if (!(await identity.getActiveParticipation(officeId, plan.id, date))) {
+      throw new HttpError(
+        400,
+        'Your office does not have an active participation with the resolved plan for the service dates',
+        { issueCode: 'invariant' },
+      );
+    }
+  }
 }
 
 // Resolve member, payer org, practitioner, plan, and per-date coverage.
@@ -135,7 +188,7 @@ async function resolveClaimContext(auth, claim, entries) {
     });
   }
 
-  const member = await identity.findMemberByMemberIdValue(patientIdentifierValue(patientResource));
+  const member = await findPatientMember(patientResource);
   if (!member) {
     throw new HttpError(400, 'Patient identifier does not match a known member', {
       issueCode: 'invariant',
@@ -212,41 +265,7 @@ async function resolveClaimContext(auth, claim, entries) {
   );
   const plan = ranked[0].plan;
 
-  // Per-item product + coverage check.
-  for (const item of claim.item) {
-    const coding = item.productOrService?.coding?.[0];
-    const product = await identity.findProductByServiceCode(plan.id, coding?.code);
-    if (!product) {
-      throw new HttpError(
-        400,
-        `Service code ${coding?.code ?? '?'} is not a product of the resolved plan`,
-        { issueCode: 'invariant' },
-      );
-    }
-    for (const date of itemServiceDates(item).length > 0
-      ? itemServiceDates(item)
-      : [claim.billablePeriod.start]) {
-      const span = await identity.resolvePaySpanForProduct(member.id, plan.id, date, product.id);
-      if (!span) {
-        throw new HttpError(
-          400,
-          `No active coverage for service code ${coding?.code} on ${date}`,
-          { issueCode: 'invariant' },
-        );
-      }
-    }
-  }
-
-  // Office participation in the resolved plan over the service dates.
-  for (const date of serviceDates) {
-    if (!(await identity.getActiveParticipation(auth.officeId, plan.id, date))) {
-      throw new HttpError(
-        400,
-        'Your office does not have an active participation with the resolved plan for the service dates',
-        { issueCode: 'invariant' },
-      );
-    }
-  }
+  await validateItemsAgainstPlan(member.id, plan, auth.officeId, claim);
 
   return { member, payerOrg, practitioner, plan, serviceDates };
 }
@@ -260,16 +279,66 @@ async function persistClaim(record, responseRecord) {
   await store.put('claimResponses', responseRecord.id, responseRecord);
 }
 
+// Coverage cross-check for NEW submissions: every Claim.insurance[].coverage
+// must resolve to a Coverage resource in the bundle whose beneficiary is the
+// claim's Patient and whose payor includes the claim's insurer. Without this
+// a bundle could pair one member's claim with another member's coverage and
+// lean on whichever side validated. References are compared by the resources
+// they resolve to (urn:uuid and Type/id forms name the same resource). Runs
+// after resolveClaimContext so the more specific shape/payer diagnostics win
+// when the anchor references themselves are malformed. ClaimUpdates skip
+// this: their identity is bound to the stored claim instead (see
+// handleUpdate's binding).
+function crossCheckCoverage(claim, entries) {
+  const patientResource = resolveReference(entries, claim.patient.reference);
+  const insurerResource = resolveReference(entries, claim.insurer.reference);
+  for (const [index, insurance] of claim.insurance.entries()) {
+    const expression = `Claim.insurance[${index}].coverage`;
+    const coverage = resolveReference(entries, insurance.coverage.reference);
+    if (!coverage || coverage.resourceType !== 'Coverage') {
+      throw new HttpError(400, `${expression} must reference a Coverage resource`, {
+        issueCode: 'invariant',
+      });
+    }
+    if (
+      typeof coverage.beneficiary?.reference !== 'string' ||
+      resolveReference(entries, coverage.beneficiary.reference) !== patientResource
+    ) {
+      throw new HttpError(
+        400,
+        `${expression} beneficiary must be the claim's patient`,
+        { issueCode: 'invariant' },
+      );
+    }
+    const payorMatches = (coverage.payor ?? []).some(
+      (payor) =>
+        typeof payor?.reference === 'string' &&
+        resolveReference(entries, payor.reference) === insurerResource,
+    );
+    if (!payorMatches) {
+      throw new HttpError(
+        400,
+        `${expression} payor must include the claim's insurer`,
+        { issueCode: 'invariant' },
+      );
+    }
+  }
+}
+
 async function handleSubmit(req, res) {
   const auth = req.auth;
   identity.requireScope(auth, 'pa.submit');
   const { claim, entries, isUpdate } = validateSubmitBundle(req.body);
-  const context = await resolveClaimContext(auth, claim, entries);
 
+  // Updates are validated against the STORED claim, never against the
+  // context the bundle asserts (see handleUpdate's binding).
   if (isUpdate) {
-    await handleUpdate(req, res, auth, claim, context);
+    await handleUpdate(req, res, auth, claim, entries);
     return;
   }
+
+  const context = await resolveClaimContext(auth, claim, entries);
+  crossCheckCoverage(claim, entries);
 
   claim.id = randomUUID();
   const record = {
@@ -315,10 +384,80 @@ async function handleSubmit(req, res) {
   res.status(201).json(collectionBundle(claim, responseResource));
 }
 
+// Re-verify an update bundle against the store and bind it to the stored
+// claim: the bundle's patient must resolve to the stored claim's member and
+// its insurer to the stored claim's payer. A bundle that validates for member
+// M1 therefore cannot mutate M2's claim, even within the same office. The
+// provider stays bound to the AUTHENTICATED submitter, not the original
+// provider: office-level authorization (the X12 278 trading-partner model)
+// lets a colleague at the owning office act, and the audit trail records the
+// actual actor.
+async function bindUpdateIdentity(auth, claim, entries, existing) {
+  const patientResource = resolveReference(entries, claim.patient?.reference);
+  const insurerResource = resolveReference(entries, claim.insurer?.reference);
+  if (!patientResource || patientResource.resourceType !== 'Patient') {
+    throw new HttpError(400, 'Claim.patient must reference a Patient resource in the bundle', {
+      issueCode: 'invariant',
+    });
+  }
+  if (!insurerResource || insurerResource.resourceType !== 'Organization') {
+    throw new HttpError(400, 'Claim.insurer must reference an Organization resource in the bundle', {
+      issueCode: 'invariant',
+    });
+  }
+
+  const member = await findPatientMember(patientResource);
+  if (!member) {
+    throw new HttpError(400, 'Patient identifier does not match a known member', {
+      issueCode: 'invariant',
+    });
+  }
+  const payerOrg = await identity.getOrganization(insurerResource.id);
+  if (!payerOrg || payerOrg.kind !== 'payer') {
+    throw new HttpError(400, 'Claim.insurer must reference a payer organization', {
+      issueCode: 'invariant',
+    });
+  }
+  if (member.id !== existing.state.memberId || payerOrg.id !== existing.state.payerOrgId) {
+    throw new HttpError(
+      400,
+      'Claim update must reference the same patient and insurer as the stored claim',
+      { issueCode: 'invariant' },
+    );
+  }
+
+  const practitioner = await resolvePractitionerResource(
+    resolveReference(entries, claim.provider?.reference),
+  );
+  if (!practitioner) {
+    throw new HttpError(400, 'Claim.provider does not match a known practitioner', {
+      issueCode: 'invariant',
+    });
+  }
+  if (practitioner.id !== auth.practitionerId) {
+    throw new HttpError(403, 'Claim.provider does not match your practitioner identity', {
+      issueCode: 'forbidden',
+    });
+  }
+}
+
+// ClaimUpdate items are re-validated against the STORED claim's member and
+// plan (coverage, products, office participation) — current store state, not
+// the bundle's asserted context.
+async function validateUpdatedItems(auth, claim, existing) {
+  const plan = await identity.getPlan(existing.state.planId);
+  if (!plan) {
+    // Same fail-loud stance as a missing ClaimResponse: a dangling plan
+    // reference is server-side corruption, never a silent pass.
+    throw new Error('Plan missing for claim');
+  }
+  await validateItemsAgainstPlan(existing.state.memberId, plan, auth.officeId, claim);
+}
+
 // ClaimUpdate: cancel the whole request (certificationType=3), cancel items
 // (infoCancelled), or modify/add items (infoChanged). Denied or cancelled
 // requests can never be updated (PAS Additional Notes: submit a new request).
-async function handleUpdate(req, res, auth, claim, context) {
+async function handleUpdate(req, res, auth, claim, entries) {
   const existing = await store.get('claims', claim.id);
   if (!existing || existing.state.officeId !== auth.officeId) {
     // Existence-hidden: another office's claim reads as "not found".
@@ -337,8 +476,15 @@ async function handleUpdate(req, res, auth, claim, context) {
     throw new Error('ClaimResponse missing for claim');
   }
 
+  await bindUpdateIdentity(auth, claim, entries, existing);
+
   const cancelsRequest = getExtension(claim, EXTENSION_CERTIFICATION_TYPE)?.valueInteger === 3;
   if (cancelsRequest) {
+    // Cancelling skips coverage/pay-span re-validation on purpose: lapsed
+    // coverage is a primary reason to withdraw a request, and neither PAS nor
+    // X12 278 conditions cancellation on live coverage. Identity
+    // re-verification, office ownership, and the denied/cancelled 409 rules
+    // above still apply.
     existing.state.status = 'cancelled';
     for (const item of claim.item ?? []) {
       if (!existing.state.cancelledItems.includes(item.sequence)) {
@@ -362,6 +508,8 @@ async function handleUpdate(req, res, auth, claim, context) {
     res.status(200).json(collectionBundle(existing.resource, response.resource));
     return;
   }
+
+  await validateUpdatedItems(auth, claim, existing);
 
   const changedItems = (claim.item ?? []).filter((item) => hasExtension(item, EXTENSION_INFO_CHANGED));
   const cancelledItems = (claim.item ?? []).filter((item) => hasExtension(item, EXTENSION_INFO_CANCELLED));
@@ -503,13 +651,13 @@ async function handleSearch(req, res) {
     visible = [];
   }
   visible.sort((a, b) => a.state.createdAt.localeCompare(b.state.createdAt));
-  res.json(searchBundle(visible.map((record) => record.resource), baseUrl(req)));
+  res.json(searchBundle(visible.map((record) => record.resource), publicBaseUrl()));
 }
 
 async function handleRead(req, res) {
   const auth = req.auth;
   const id = req.params.id;
-  if (!ID_RE.test(id)) {
+  if (!isSafeId(id)) {
     throw new HttpError(404, 'Claim not found');
   }
   const record = await store.get('claims', id);

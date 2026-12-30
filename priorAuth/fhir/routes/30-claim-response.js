@@ -4,18 +4,14 @@
 // (existence-hidden).
 
 import { Router } from 'express';
+import { publicBaseUrl } from '../../lib/config.js';
 import { HttpError } from '../../lib/errors.js';
+import { isSafeId } from '../../lib/fhir.js';
 import { searchBundle } from '../../lib/pas.js';
 import identity from '../../plugins/identity.js';
 import store from '../../plugins/store.js';
 
-const ID_RE = /^[A-Za-z0-9-.]{1,64}$/;
-
 const router = Router();
-
-function baseUrl(req) {
-  return `${req.protocol}://${req.get('host')}`;
-}
 
 function parsePatientParam(value) {
   if (value === undefined) {
@@ -27,6 +23,11 @@ function parsePatientParam(value) {
   const id = value.startsWith('Patient/') ? value.slice('Patient/'.length) : value;
   if (id.includes('/')) {
     throw new HttpError(400, 'patient search parameter must reference a Patient');
+  }
+  // Traversal shapes ('..', '.', separators, NUL, over-length) are rejected
+  // here rather than falling through to an empty result set or a 500.
+  if (!isSafeId(id)) {
+    throw new HttpError(400, 'patient search parameter must be a valid FHIR id');
   }
   return id;
 }
@@ -71,13 +72,13 @@ async function handleSearch(req, res) {
   } else {
     visible = [];
   }
-  res.json(searchBundle(visible.map((record) => record.resource), baseUrl(req)));
+  res.json(searchBundle(visible.map((record) => record.resource), publicBaseUrl()));
 }
 
 async function handleRead(req, res) {
   const auth = req.auth;
   const id = req.params.id;
-  if (!ID_RE.test(id)) {
+  if (!isSafeId(id)) {
     throw new HttpError(404, 'ClaimResponse not found');
   }
   const record = await store.get('claimResponses', id);

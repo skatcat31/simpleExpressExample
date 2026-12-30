@@ -54,6 +54,15 @@ export default {
         throw new HttpError(401, 'Invalid or expired token', { issueCode: 'unknown' });
       }
 
+      const scopes = String(payload.scope ?? '').split(' ').filter(Boolean);
+      // Fail-closed scope ceiling: the token's scope claim may only name
+      // scopes the role is allowed. Defense in depth against a compromised or
+      // misconfigured IdP issuing over-broad tokens; subsets stay valid.
+      if (scopes.some((scope) => !scopesByRole.includes(scope))) {
+        await auditFailure(payload, 'denied-scope-escalation');
+        throw new HttpError(401, 'Invalid or expired token', { issueCode: 'unknown' });
+      }
+
       const links = account.links ?? {};
       const claimsMatch =
         (payload.role === 'provider' &&
@@ -105,7 +114,7 @@ export default {
         account,
         claims: payload,
         role: payload.role,
-        scopes: String(payload.scope).split(' ').filter(Boolean),
+        scopes,
         practitionerId,
         officeId,
         payerOrgId,
