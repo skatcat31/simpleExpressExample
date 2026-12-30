@@ -47,6 +47,13 @@ export function isFhirPath(url) {
   return typeof url === 'string' && url.startsWith('/fhir/R4');
 }
 
+// §spec-50: when inquiries suppress claims, the response SHOULD offer an
+// alternative mechanism for obtaining the information. Config-driven so an
+// operator can point it at their real contact line.
+export function suppressionContact() {
+  return process.env.PA_SUPPRESSION_CONTACT || '1-800-555-0114';
+}
+
 export default {
   TOKEN_TTL_SECONDS,
   CLOCK_TOLERANCE_SECONDS,
@@ -56,4 +63,5 @@ export default {
   jwksUrl,
   publicBaseUrl,
   isFhirPath,
+  suppressionContact,
 };

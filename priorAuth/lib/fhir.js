@@ -49,6 +49,11 @@ export const SUBSCRIPTION_CLIENT_STATUSES = new Set(['requested', 'active', 'off
 // only the value shapes are enforced.
 export const X12_CERTIFICATION_TYPE_SYSTEM = 'https://codesystem.x12.org/005010/1322';
 export const X12_REQUEST_TYPE_SYSTEM = 'https://codesystem.x12.org/005010/1525';
+// §spec-43: the X12 278 Requested Service Type value set admits the
+// data-absent-reason 'not-applicable' code — it means "no product or
+// service code" (no filter), never a service code itself.
+export const DATA_ABSENT_REASON_SYSTEM = 'http://terminology.hl7.org/CodeSystem/data-absent-reason';
+export const DATA_ABSENT_NOT_APPLICABLE = 'not-applicable';
 // §spec-36: X12 278 review action codes (2000B REVIEW-ACTION / TR3 list 306).
 export const X12_REVIEW_ACTION_SYSTEM = 'https://codesystem.x12.org/005010/306';
 
@@ -321,6 +326,8 @@ export default {
   X12_CERTIFICATION_TYPE_SYSTEM,
   X12_REQUEST_TYPE_SYSTEM,
   X12_REVIEW_ACTION_SYSTEM,
+  DATA_ABSENT_REASON_SYSTEM,
+  DATA_ABSENT_NOT_APPLICABLE,
   REVIEW_ACTION_CODES,
   ALLOWED_BUNDLE_RESOURCE_TYPES,
   ATTACHMENT_RESOURCE_TYPES,

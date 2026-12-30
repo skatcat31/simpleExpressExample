@@ -198,10 +198,16 @@ test('ClaimUpdate with infoCancelled cancels a single item', async () => {
 
   const cancelBundle = buildSubmitBundle({ claimId: twoItem.id, date: '2027-02-18', code: '93458' });
   const cancelEntry = cancelBundle.entry.find((entry) => entry.resource.resourceType === 'Claim');
+  const cancelledItem = makeItem({ sequence: 2, code: '70551', date: '2027-02-18' });
+  // §spec-70: the cancel marker alone is not the signal — the item must
+  // also carry certificationType 3 (as in the IG's update examples).
+  cancelledItem.extension = cancelledItem.extension.map((ext) =>
+    ext.url.endsWith('extension-certificationType') ? certificationType('3') : ext,
+  );
   cancelEntry.resource.item = [
     { ...cancelEntry.resource.item[0] },
     {
-      ...makeItem({ sequence: 2, code: '70551', date: '2027-02-18' }),
+      ...cancelledItem,
       // §spec-69: the cancel marker lives on modifierExtension.
       modifierExtension: [{ url: INFO_CANCELLED, valueBoolean: true }],
     },
@@ -713,7 +719,9 @@ test('$submit rejects malformed bundles with OperationOutcome issues', async () 
     }, /certificationType=3/],
     [(bundle) => {
       const claimEntry = bundle.entry.find((entry) => entry.resource.resourceType === 'Claim');
-      claimEntry.resource.billablePeriod = {};
+      // conf-14: billablePeriod itself is optional — but when present its
+      // bounds must be valid dates.
+      claimEntry.resource.billablePeriod = { start: 'not-a-date' };
     }, /billablePeriod/],
   ];
   for (const [mutate, expected] of cases) {

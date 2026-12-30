@@ -70,6 +70,7 @@ silent re-key would invalidate every issued token without warning.
 | `PA_PUBLIC_BASE_URL` | derived from `PORT` | Public origin used in the subscription SSRF allowlist and in pagination `link` URLs |
 | `PA_RATE_TOKEN_PER_MIN` | `10` | Per-IP limit on `POST /idp/token` |
 | `PA_RATE_GLOBAL_PER_MIN` | `300` | Per-IP limit on all other routes |
+| `PA_SUPPRESSION_CONTACT` | `1-800-555-0114` | Contact line appended to `$inquiry` suppression warnings (§spec-50 alternative mechanism) |
 | `SCRYPT_N` / `SCRYPT_R` / `SCRYPT_P` | `16384` / `8` / `1` | scrypt work factor for passwords |
 
 ### Demo accounts
@@ -226,10 +227,21 @@ curl -s -X POST http://localhost:3000/fhir/R4/Claim/$inquiry \
 ```
 
 Each entry is answered or answered-with a suppressed `OperationOutcome` warning
-entry (entitlement failures never leak why). The response bundle carries the
-`ClaimResponse` first, then the entitled `Claim`s echoed under their request
-fullUrls, then any attachments persisted at submit time (see the deviations
-note).
+entry (entitlement failures never leak why; the warning carries the configured
+`PA_SUPPRESSION_CONTACT` line as its alternative mechanism, §spec-50). The
+response bundle carries the `ClaimResponse` first (§spec-44), then the entitled
+`Claim`s echoed under their request fullUrls, then any attachments persisted at
+submit time (see the deviations note).
+
+Entries address a claim by `id` or by TRN `identifier`. TRN-form entries must
+also carry a `patient` reference matching the stored claim's patient (§spec-53);
+because updates never rotate TRNs here, a TRN search always returns the current
+authorization response (§spec-47/48). An entry may carry `item`s with
+`productOrService` codes as a service filter (§spec-43): the claim matches only
+when one of its items' product codes intersects the requested set, and the
+data-absent-reason `not-applicable` code (or no codings) means no filter.
+Non-matching claims are silently excluded — the filter is client intent, not
+access control, so exclusions are not counted as suppressed.
 
 ### 5. Update (ClaimUpdate transaction)
 
@@ -600,6 +612,25 @@ PA_ENC_KEY=<old> PA_NEW_KEY=<new> DATA_DIR=... npm run rotate-key [-- --dry-run]
   check; the Claim-specific rules (at most two Claims, the echo must BE the
   target) police that shape instead. `Claim.related` relationship codes are
   permissive (not validated).
+- **TRN-based inquiry, no replacement numbers.** §spec-47/48 describe searches
+  by a replaced reference number (X12 REF-NT/REF-BB); the IG's R4 package ships
+  no extensions for those identifiers, and this example never rotates TRNs
+  (ClaimUpdates mutate the stored claim and ClaimResponse in place), so a TRN
+  search always resolves to the current authorization response. TRN lookups
+  scan the store — a production server would index them. TRN-form entries must
+  carry the matching patient (§spec-53); provider-side entitlement stays
+  office-level (token identity) rather than a per-inquiry ordering/rendering
+  NPI match.
+- **supportingInfo is immutable across updates.** §spec-68 asks updates to
+  carry all items *and* supportingInfo; this example enforces the item
+  superset (additions allowed, omissions 400) but not the supportingInfo
+  re-declaration — ClaimUpdates never mutate the stored attachments, so
+  re-listing them would be pure ceremony.
+- **`Claim.insurer` is required.** conf-14 says omitting profile-optional
+  elements must not be a 4xx; this example still 400s without `Claim.insurer`
+  because payer/plan resolution anchors on it, and inquiry/update bundles carry
+  no Coverage to derive a payer from. (`priority` is base-R4-required, so
+  requiring it is not a deviation; `billablePeriod` is optional as required.)
 - **Supporting resources are persisted as attachments.** The IG bundles carry
   supporting resources alongside the Claim; this example additionally
   *persists* the clinical ones (DocumentReference, Condition,
@@ -615,6 +646,8 @@ PA_ENC_KEY=<old> PA_NEW_KEY=<new> DATA_DIR=... npm run rotate-key [-- --dry-run]
   selection to the payer's business rules.)
 - **Service-date fallback.** Items without `servicedDate`/`servicedPeriod` fall
   back to `billablePeriod` start/end for pay-span coverage checks.
+  `billablePeriod` is optional (conf-14): a claim with no dates anywhere simply
+  skips the date-based checks instead of failing.
 - **Subscription lifecycle without a handshake.** The backport IG's handshake
   (`requested` → channel probe → `active`) is not implemented: a subscription
   is delivered to immediately (`status` defaults to `active`; a client may set

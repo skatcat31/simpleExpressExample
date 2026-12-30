@@ -13,6 +13,7 @@ import { after, test } from 'node:test';
 import {
   bootApp,
   buildSubmitBundle,
+  certificationType,
   demoTokens,
   forgeToken,
   makeItem,
@@ -340,13 +341,19 @@ test('ClaimUpdate: other office, lost response, cancelled/new/unknown items', as
   assert.equal(twoSubmitted.status, 201);
   const twoId = submitParts(twoSubmitted.json).claim.id;
 
-  // Cancel item 1.
+  // Cancel item 1 (§spec-68: the update must list every current item;
+  // §spec-70: the cancelled item also carries certificationType 3).
   const cancelBundle = buildSubmitBundle({ claimId: twoId, date: '2027-02-15', code: '93458' });
+  const cancelledFirst = {
+    ...claimOf(cancelBundle).item[0],
+    modifierExtension: [{ url: INFO_CANCELLED, valueBoolean: true }],
+  };
+  cancelledFirst.extension = cancelledFirst.extension.map((ext) =>
+    ext.url.endsWith('extension-certificationType') ? certificationType('3') : ext,
+  );
   claimOf(cancelBundle).item = [
-    {
-      ...claimOf(cancelBundle).item[0],
-      modifierExtension: [{ url: INFO_CANCELLED, valueBoolean: true }],
-    },
+    cancelledFirst,
+    makeItem({ sequence: 2, code: '70551', date: '2027-02-15' }),
   ];
   res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
@@ -357,6 +364,7 @@ test('ClaimUpdate: other office, lost response, cancelled/new/unknown items', as
 
   // A cancelled item cannot be modified.
   const modBundle = buildSubmitBundle({ claimId: twoId, date: '2027-02-15', code: '93458' });
+  claimOf(modBundle).item.push(makeItem({ sequence: 2, code: '70551', date: '2027-02-15' }));
   withItemExtension(modBundle, { url: INFO_CHANGED, valueCode: 'changed' });
   res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
@@ -372,6 +380,7 @@ test('ClaimUpdate: other office, lost response, cancelled/new/unknown items', as
   newItem.extension.push({ url: INFO_CHANGED, valueCode: 'changed' });
   claimOf(addBundle).item = [
     { ...claimOf(addBundle).item[0] },
+    makeItem({ sequence: 2, code: '70551', date: '2027-02-15' }),
     newItem,
   ];
   res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
@@ -385,11 +394,22 @@ test('ClaimUpdate: other office, lost response, cancelled/new/unknown items', as
     [1, 2, 3],
   );
 
-  // Cancelling an unknown sequence is refused.
+  // Cancelling an unknown sequence is refused (the unknown-sequence check
+  // wins over the §spec-70 certificationType check). The stored claim now
+  // has items 1-3 (item 1 cancelled, item 3 added above), so the update
+  // lists all of them plus the unknown 9 (§spec-68 superset).
   const unknownBundle = buildSubmitBundle({ claimId: twoId, date: '2027-02-15', code: '93458' });
   const unknownItem = makeItem({ sequence: 9, code: '93458', date: '2027-02-15' });
+  unknownItem.extension = unknownItem.extension.map((ext) =>
+    ext.url.endsWith('extension-certificationType') ? certificationType('3') : ext,
+  );
   unknownItem.modifierExtension = [{ url: INFO_CANCELLED, valueBoolean: true }];
-  claimOf(unknownBundle).item = [unknownItem];
+  claimOf(unknownBundle).item = [
+    { ...claimOf(unknownBundle).item[0] },
+    makeItem({ sequence: 2, code: '70551', date: '2027-02-15' }),
+    makeItem({ sequence: 3, code: '80053', date: '2027-02-15' }),
+    unknownItem,
+  ];
   res = await request(env.baseUrl, '/fhir/R4/Claim/$submit', {
     token: tokens.foster,
     method: 'POST',

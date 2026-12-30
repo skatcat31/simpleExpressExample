@@ -82,17 +82,17 @@ out of example scope) · ➖ not applicable (client-side rule or note).
 | spec-40 | OO may carry non-fatal issues (SHOULD) | ➖ | Client-side. |
 | spec-41 | Tech-staff errors not returned to provider (NOTE) | ➖ | Note. |
 | spec-42 | No repetitive inquiries (SHOULD, client) | ➖ | Server rate-limits globally. |
-| spec-43 | 'not-applicable' = no product/service code (SHALL) | 🛠️ M5 | Inquiry honors item.productOrService; 'not-applicable' skips the filter. |
-| spec-44 | Inquiry response references Claim or DAR (SHALL) | 🔧 M5 | ClaimResponse (request → Claim) returned but not first. M5: ClaimResponse-first; DAR case n/a (claims always referenceable). |
+| spec-43 | 'not-applicable' = no product/service code (SHALL) | ✅ | Inquiry items may carry a productOrService service filter: the claim matches only when one of its items' product codings intersects the requested set (system+code). data-absent-reason 'not-applicable' — or no codings at all — means no filter. Non-matching claims are silently excluded (client intent, not access control, so exclusions are never counted as suppressed). |
+| spec-44 | Inquiry response references Claim or DAR (SHALL) | ✅ | The inquiry response bundle leads with the ClaimResponse — filling the profile's Claim Inquiry Response role — which references the Claim via `request`; the echoed Claim follows under its request fullUrl (§spec-45). The DAR case is n/a (entitled claims are always referenceable). Resource-level profile stamps are not applied (bundle-only stamping — documented simplification). |
 | spec-45 | Return referenced Claim when needed (SHOULD) | ✅ | Claim always returned with ClaimResponse. |
 | spec-46 | Current results for all items incl. changed/cancelled (SHALL) | ✅ | ClaimResponse reflects every decision. |
-| spec-47 | Replaced TRN → current response (SHALL) | 📄+🔧 M5 | No TRN rotation: ClaimUpdates collapse into one stored claim, so "current results" is inherent; M5 adds TRN-based inquiry. |
-| spec-48 | Replaced PA search → current response (SHALL) | 📄+🔧 M5 | Same as spec-47. |
+| spec-47 | Replaced TRN → current response (SHALL) | ✅+📄 | No TRN rotation: ClaimUpdates collapse into one stored claim, so TRN-based inquiry (M5, with the §spec-53 patient match) always resolves to the CURRENT authorization response. The IG's REF-NT/REF-BB replacement extensions do not exist in the R4 package — documented. |
+| spec-48 | Replaced PA search → current response (SHALL) | ✅+📄 | Same as spec-47 (collapsed updates; the TRN never rotates). |
 | spec-49 | Withhold irrelevant open PAs (MAY) | ✅ | Stricter: everything non-entitled is suppressed. |
-| spec-50 | Suppression warning + alternative mechanism (SHOULD) | 🔧 M5 | Warning exists; M5 adds the alternative-mechanism contact line. |
+| spec-50 | Suppression warning + alternative mechanism (SHOULD) | ✅ | Suppression warning plus a config-driven alternative-mechanism contact line (`PA_SUPPRESSION_CONTACT`; fictional 555 default). |
 | spec-51 | Subscriptions for final response (SHALL) | ✅ | rest-hook delivery on every change. |
 | spec-52 | Access by systems other than submitter (SHALL) | ✅ | Member/office/payer entitlements. |
-| spec-53 | Member id + provider NPI match (SHALL) | 🔧 M5 | Entitlements are member/office/payer-level; M5 enforces member-id match for TRN inquiries; office-level simplification documented. |
+| spec-53 | Member id + provider NPI match (SHALL) | ✅+📄 | TRN-form inquiries require a patient reference equal to the stored claim's patient (bare id and `Patient/<id>` normalize; a mismatch suppresses). Provider-side entitlement is office-level (token identity) rather than a per-inquiry ordering/rendering NPI match — documented simplification. |
 | spec-54 | R4 Subscriptions per backport IG (SHALL) | ✅ | R4 topic-based subscriptions with the backport `filter-criteria`/`payload-content` extensions; Parameters notification per the IG's notification example. |
 | spec-55 | CapabilityStatement create/update/delete (SHALL) | ✅ | CapabilityStatement declares read/search/create/update/delete; `PUT` route is creator-only. |
 | spec-56 | rest-hook only (SHALL) | ✅ | channel.type fixed. |
@@ -107,9 +107,9 @@ out of example scope) · ➖ not applicable (client-side rule or note).
 | spec-65 | Updated Claim referenced in related.claim + in Bundle (SHALL) | ✅+📄 | Related targets (both `Claim/{id}` and `urn:uuid` forms) must resolve to a Claim INCLUDED in the bundle; the echoed target gets minimal validation. The `Claim.id` form (payload Claim carries the target id) = documented deviation; duplicate agreeing related entries tolerated. |
 | spec-66 | Update-of-update: don't include its target (SHALL NOT) | 📄 | No update chains: updates mutate one stored claim record. |
 | spec-67 | All other referenced resources included (SHALL) | ✅ | References must resolve in-bundle. |
-| spec-68 | Updates carry ALL items + supportingInfo, sequences preserved (SHALL, client) | 🛠️ M5 | Delta updates tolerated today. M5: server enforces the full stored sequence set. |
+| spec-68 | Updates carry ALL items + supportingInfo, sequences preserved (SHALL, client) | ✅+📄 | The server enforces a superset of the stored sequences: additions are allowed, omissions are a 400 naming the missing sequence. supportingInfo is NOT re-enforced: updates never mutate the stored supportingInfo (server-side immutability — documented). |
 | spec-69 | infoCancelled modifier extension, valueBoolean true (SHALL) | ✅ | URL fixed to `modifierextension-infoCancelled`, carried on `modifierExtension` with `valueBoolean: true`; plain `extension` arrays are rejected for it (§spec-25 modifier allowlist). |
-| spec-70 | Cancelled items also carry certificationType=3 (SHALL) | 🔧 M5 | Extension shape validated (CodeableConcept, X12 1322 system) in M1; M5 enforces the composition rule (whole-claim cancel ⇒ cancelled items). |
+| spec-70 | Cancelled items also carry certificationType=3 (SHALL) | ✅ | Extension shape validated in M1; M5 enforces the composition: an `infoCancelled` item must also carry certificationType 3 (400 otherwise; the unknown-sequence check wins over it). Whole-claim cancel (claim-level certType 3) cancels every stored item without per-item certificationType (§spec-67: "no items needed"). |
 | spec-71 | Changed entries carry infoChanged (SHALL) | ✅ | Flag-driven update processing. |
 | spec-72 | infoChanged valueCode 'changed' (SHALL) | ✅ | valueCode validated against PASInformationChangeMode ({changed, added}) in `lib/validate-bundle.js`. |
 | spec-73 | Pended PAs queryable ≥6 months (SHALL) | 📄 | File store retains indefinitely; retention is operational policy. |
@@ -131,7 +131,7 @@ out of example scope) · ➖ not applicable (client-side rule or note).
 | conf-11 | Not depend on non-conforming resources (SHALL NOT) | ✅ | PAS profile conformance enforced on the Claim (`lib/validate-bundle.js`); attachments not US Core-profiled (spec-1 📄). |
 | conf-12 | Not depend on non-mandatory/non-mustSupport elements (SHALL NOT) | ✅ | M1's enforced set = exactly the profile's min≥1 elements (verified against StructureDefinitions); mustSupport-but-optional elements (e.g. unitPrice) not required. |
 | conf-13 | Pre-adoption by agreement (MAY) | ➖ | — |
-| conf-14 | Omission of optional elements is not a 4xx (SHALL NOT) | 🛠️ M5 | `billablePeriod.start` required today despite profile min 0. M5: optional; date-based checks skip when no dates exist; audit other optional-element 4xx paths. |
+| conf-14 | Omission of optional elements is not a 4xx (SHALL NOT) | ✅+📄 | `billablePeriod` is optional (bounds validated only when present; date-based checks skip when no dates exist anywhere). Audit of the other optional-element 4xx paths: `priority` is base-R4-required (min 1 — not a deviation); `Claim.insurer` stays required in this example (profile-optional) because payer/plan resolution anchors on it and inquiry/update bundles carry no Coverage to derive a payer from — documented deviation. |
 | conf-15 | Use standard PAS elements (SHALL) | ✅ | PAS extensions/elements throughout. |
 | conf-16 | No prescriptive placement guidance (SHALL NOT) | ✅ | README guidance is example-internal. |
 
@@ -149,10 +149,10 @@ out of example scope) · ➖ not applicable (client-side rule or note).
 
 ## Summary counts
 
-- spec: 73 rules — ✅ 46 · 🔧 7 · 🛠️ 2 · 📄 10 · ➖ 8 (compound rows counted
-  once: spec-65's ✅+📄 under ✅, spec-47/48's 📄+🔧 under 🔧; the table above
-  is authoritative per row).
-- conf: 16 rules — ✅ 10 · 🔧 0 · 🛠️ 1 · 📄 1 · ➖ 4.
+- spec: 73 rules — ✅ 54 · 🔧 1 · 🛠️ 0 · 📄 10 · ➖ 8 (compound rows counted
+  once under the leading emoji: spec-47/48/53/68 and spec-65's ✅+📄 under ✅;
+  the table above is authoritative per row).
+- conf: 16 rules — ✅ 11 · 🔧 0 · 🛠️ 0 · 📄 1 · ➖ 4 (conf-14's ✅+📄 under ✅).
 - ainfo: 7 rules — ✅ 3 · 🔧 3 · 📄 1.
 
 ## Milestone map (what each milestone closes)
@@ -162,7 +162,7 @@ out of example scope) · ➖ not applicable (client-side rule or note).
 - **M3 — subscriptions:** ✅ DONE — spec-54/55/56/57/58/59/60/61/62.
 - **M4 — FAM:** ✅ DONE — ainfo-2/6/7 implemented; ainfo-3/4/5 as documented
   stand-ins; CommunicationRequest mapping documented, not implemented.
-- **M5 — inquiry & update composition:** spec-43/44/47/48/50/53/68/70(composition), conf-14.
+- **M5 — inquiry & update composition:** ✅ DONE — spec-43/44/47/48/50/53/68/70(composition), conf-14.
 - **M6 — docs:** spec-4 HRex mapping, README deviations, AGENTS.md, CapabilityStatement.
 - **M7 — user-behavior hardening + quality:** cross-surface isolation tests (incl. new
   FAM/Task/subscription surfaces), data-integrity invariants, coverage gates, demo.

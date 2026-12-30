@@ -88,6 +88,25 @@ network service — storage is encrypted files under the gitignored `data/`.
   then entitled Claims echoed under their request fullUrls, then the claims'
   attachments; identity resources still never surface there (documented
   deviation).
+- **Inquiry composition rules.** `$inquiry` entries are addressed by `id` or
+  by TRN `identifier` (§spec-47/48 — TRNs never rotate, so a TRN search always
+  resolves to the CURRENT response; the lookup scans the store). TRN-form
+  entries require a patient reference equal to the stored claim's patient
+  (§spec-53 — a mismatch suppresses, it is not a 403). Inquiry `item`
+  `productOrService` codings are a service filter (§spec-43): match by
+  system+code intersection, data-absent-reason `not-applicable` (or no codings)
+  means no filter, and non-matching claims are silently EXCLUDED — never count
+  exclusions as suppressed (that would leak existence). Suppression warnings
+  always carry the configured `suppressionContact()` line (§spec-50).
+- **Update composition rules.** Item-level updates must list every stored item
+  sequence — superset OK, omission is a 400 (§spec-68; supportingInfo is
+  deliberately NOT enforced: updates never mutate stored attachments). An
+  `infoCancelled` item must also carry `certificationType` 3 (§spec-70 — the
+  unknown-sequence check wins over it). A whole-claim cancel (claim-level
+  certType 3) cancels EVERY stored item regardless of what the bundle lists
+  (§spec-67) and needs no per-item certificationType. `billablePeriod` is
+  optional (conf-14): a claim with no dates anywhere skips the date-based
+  checks instead of answering 4xx.
 - **Subscriptions are topic-fixed, org-filtered, creator-scoped.** Every
   Subscription must conform to the PAS Subscription profile (§spec-57):
   `criteria` is the fixed PAS topic canonical, the org filter is REQUIRED

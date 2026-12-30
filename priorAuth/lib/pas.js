@@ -33,6 +33,12 @@ export const PROFILE_PAS_RESPONSE_BUNDLE =
   'http://hl7.org/fhir/us/davinci-pas/StructureDefinition/profile-pas-response-bundle';
 export const PROFILE_PAS_INQUIRY_RESPONSE_BUNDLE =
   'http://hl7.org/fhir/us/davinci-pas/StructureDefinition/profile-pas-inquiry-response-bundle';
+// §spec-44: the first entry of an inquiry response is a Claim Inquiry
+// Response (profile-claiminquiryresponse) — here that role is filled by the
+// stored ClaimResponse, which references the Claim via `request`. The Data
+// Absent Reason case does not apply: entitled claims are always
+// referenceable. Resource-level profile stamps are not applied (the
+// example stamps bundles only — documented simplification).
 
 function submittedAdjudication(reviewCode, options = {}) {
   return {
@@ -216,14 +222,21 @@ export function inquiryResponseBundle(entries) {
   };
 }
 
-export function suppressedOutcome(count) {
+// §spec-49/50: claims the caller may not see (or that do not exist) are
+// withheld; the warning SHOULD also offer an alternative mechanism (the
+// config-driven contact line) for obtaining the information.
+export function suppressedOutcome(count, contact) {
+  const assistance =
+    typeof contact === 'string' && contact !== ''
+      ? ` If you need this information, call ${contact}.`
+      : '';
   return {
     resourceType: 'OperationOutcome',
     issue: [
       {
         severity: 'warning',
         code: 'suppressed',
-        diagnostics: `${count} referenced claim(s) ${count === 1 ? 'was' : 'were'} suppressed: you are not authorized to view them or they do not exist.`,
+        diagnostics: `${count} referenced claim(s) ${count === 1 ? 'was' : 'were'} suppressed: you are not authorized to view them or they do not exist.${assistance}`,
       },
     ],
   };

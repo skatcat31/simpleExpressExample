@@ -14,9 +14,11 @@
 
 import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
-import { publicBaseUrl } from '../../lib/config.js';
+import { publicBaseUrl, suppressionContact } from '../../lib/config.js';
 import {
   ATTACHMENT_RESOURCE_TYPES,
+  DATA_ABSENT_NOT_APPLICABLE,
+  DATA_ABSENT_REASON_SYSTEM,
   EXTENSION_INFO_CANCELLED,
   EXTENSION_INFO_CHANGED,
   certificationTypeCodes,
@@ -111,9 +113,15 @@ function itemServiceDates(item) {
 }
 
 // All service dates for a claim: per-item dates when present, else the
-// billablePeriod fallback (documented simplification).
+// billablePeriod fallback (documented simplification). billablePeriod is
+// OPTIONAL (conf-14) — a claim without any dates simply carries no service
+// dates, and the date-based checks skip it.
 function collectServiceDates(claim) {
   const dates = new Set();
+  const billableStart =
+    typeof claim.billablePeriod?.start === 'string' ? claim.billablePeriod.start : null;
+  const billableEnd =
+    typeof claim.billablePeriod?.end === 'string' ? claim.billablePeriod.end : null;
   for (const item of claim.item) {
     const itemDates = itemServiceDates(item);
     if (itemDates.length > 0) {
@@ -121,9 +129,11 @@ function collectServiceDates(claim) {
         dates.add(date);
       }
     } else {
-      dates.add(claim.billablePeriod.start);
-      if (claim.billablePeriod.end) {
-        dates.add(claim.billablePeriod.end);
+      if (billableStart !== null) {
+        dates.add(billableStart);
+      }
+      if (billableEnd !== null) {
+        dates.add(billableEnd);
       }
     }
   }
@@ -165,9 +175,13 @@ async function validateItemsAgainstPlan(memberId, plan, officeId, claim) {
         { issueCode: 'invariant' },
       );
     }
-    for (const date of itemServiceDates(item).length > 0
-      ? itemServiceDates(item)
-      : [claim.billablePeriod.start]) {
+    // Date-based coverage check: the item's own dates, else the claim's
+    // billablePeriod start. conf-14: a claim with no dates anywhere skips
+    // the date checks entirely (omitting an optional element is never a 4xx).
+    const itemDates = itemServiceDates(item);
+    const fallbackDates =
+      typeof claim.billablePeriod?.start === 'string' ? [claim.billablePeriod.start] : [];
+    for (const date of itemDates.length > 0 ? itemDates : fallbackDates) {
       const span = await identity.resolvePaySpanForProduct(memberId, plan.id, date, product.id);
       if (!span) {
         throw new HttpError(
@@ -700,15 +714,18 @@ async function handleUpdate(req, res, auth, claim, entries) {
 
   // Whole-request cancel: certificationType code 3 (Cancel) in the claim's
   // own extension (IG update section; the example's cancel shortcut).
+  // Cancelling skips coverage/pay-span re-validation on purpose: lapsed
+  // coverage is a primary reason to withdraw a request, and neither PAS nor
+  // X12 278 conditions cancellation on live coverage. Identity
+  // re-verification, office ownership, and the denied/cancelled 409 rules
+  // above still apply. §spec-67: the update need not enumerate items —
+  // cancelling the request cancels EVERY stored item, whatever the bundle
+  // lists (and no per-item certificationType is required here; the claim-
+  // level certType 3 is the cancel signal).
   const cancelsRequest = certificationTypeCodes(claim).includes('3');
   if (cancelsRequest) {
-    // Cancelling skips coverage/pay-span re-validation on purpose: lapsed
-    // coverage is a primary reason to withdraw a request, and neither PAS nor
-    // X12 278 conditions cancellation on live coverage. Identity
-    // re-verification, office ownership, and the denied/cancelled 409 rules
-    // above still apply.
     existing.state.status = 'cancelled';
-    for (const item of claim.item ?? []) {
+    for (const item of existing.resource.item) {
       if (!existing.state.cancelledItems.includes(item.sequence)) {
         existing.state.cancelledItems.push(item.sequence);
       }
@@ -733,6 +750,22 @@ async function handleUpdate(req, res, auth, claim, entries) {
     await notifyClaimResponseUpdate(existing, responseBundle);
     res.status(200).json(responseBundle);
     return;
+  }
+
+  // §spec-68: an item-level update must account for every CURRENT item —
+  // the update's item list is a superset of the stored sequences (additions
+  // are allowed; omissions are a 4xx). supportingInfo is deliberately NOT
+  // re-enforced: updates never mutate the stored supportingInfo, so clients
+  // are not required to re-declare it (documented server-side immutability).
+  const updateSequences = new Set((claim.item ?? []).map((item) => item.sequence));
+  for (const storedItem of existing.resource.item) {
+    if (!updateSequences.has(storedItem.sequence)) {
+      throw new HttpError(
+        400,
+        `Claim update must include every current item; missing item sequence ${storedItem.sequence}`,
+        { issueCode: 'required' },
+      );
+    }
   }
 
   await validateUpdatedItems(auth, claim, existing);
@@ -774,6 +807,16 @@ async function handleUpdate(req, res, auth, claim, entries) {
     if (!existingSequences.has(item.sequence)) {
       throw new HttpError(400, `Cannot cancel unknown item sequence ${item.sequence}`);
     }
+    // §spec-70: the infoCancelled marker alone is not the cancel signal —
+    // the item must also carry the X12 certificationType 3 (Cancel), as in
+    // the IG's update examples.
+    if (!certificationTypeCodes(item).includes('3')) {
+      throw new HttpError(
+        400,
+        `Cancelled item ${item.sequence} must carry certificationType 3`,
+        { issueCode: 'required' },
+      );
+    }
     if (!existing.state.cancelledItems.includes(item.sequence)) {
       existing.state.cancelledItems.push(item.sequence);
     }
@@ -799,13 +842,81 @@ async function handleUpdate(req, res, auth, claim, entries) {
   res.status(200).json(responseBundle);
 }
 
+// §spec-47/48: TRN-form inquiry lookup. The example never rotates TRNs —
+// updates mutate the stored claim and ClaimResponse in place — so a TRN
+// search always resolves to the CURRENT authorization response, which is
+// exactly what §spec-47/48 require (the IG's REF-NT/REF-BB replacement
+// extensions do not exist in the R4 package; documented in README). The
+// scan is example-scale: a production server would index TRNs.
+async function findClaimByTrn(identifiers) {
+  const wanted = (identifiers ?? []).filter(
+    (identifier) =>
+      typeof identifier?.system === 'string' && typeof identifier?.value === 'string',
+  );
+  for (const record of await store.list('claims')) {
+    for (const identifier of record.resource.identifier ?? []) {
+      if (wanted.some((w) => w.system === identifier.system && w.value === identifier.value)) {
+        return record;
+      }
+    }
+  }
+  return undefined;
+}
+
+// §spec-53: the patient stated in a TRN-form inquiry must match the stored
+// claim's patient — the member id is the access-control anchor. Both sides
+// normalize (a Patient/<id> reference and a bare id compare equal); the
+// validator guarantees the references are strings here.
+function statedPatientMatches(claim, record) {
+  const statedId = claim.patient.reference.replace(/^Patient\//, '');
+  const storedId = record.resource.patient.reference.replace(/^Patient\//, '');
+  return statedId === storedId;
+}
+
+// §spec-43: inquiry items may carry productOrService codings as a service
+// filter. The data-absent-reason 'not-applicable' code — or no codings at
+// all — means "no specific service", never a filter (an empty result here).
+// Otherwise the claim matches only when one of its items' productOrService
+// codings intersects the requested set on system+code.
+function collectServiceFilter(claim) {
+  const codings = [];
+  for (const item of claim.item ?? []) {
+    for (const coding of item.productOrService?.coding ?? []) {
+      if (
+        coding.system === DATA_ABSENT_REASON_SYSTEM &&
+        coding.code === DATA_ABSENT_NOT_APPLICABLE
+      ) {
+        return [];
+      }
+      codings.push(coding);
+    }
+  }
+  return codings;
+}
+
+function claimMatchesServiceFilter(record, codings) {
+  for (const item of record.resource.item ?? []) {
+    for (const coding of item.productOrService?.coding ?? []) {
+      if (codings.some((f) => f.system === coding.system && f.code === coding.code)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 // $inquiry: right-to-know. Each referenced Claim is returned only when the
 // caller is entitled (member: own patient; provider: own office; payer
 // reviewer: own payer org). Everything else is suppressed — the response
-// carries an OperationOutcome warning instead (PAS §spec-49/50 spirit).
-// Entitled claims come back per the inquiry response bundle profile:
-// ClaimResponse first, then each entitled Claim echoed under the fullUrl its
-// request entry used (§spec-33), then the claim's persisted attachments.
+// carries an OperationOutcome warning with the §spec-50 alternative-mechanism
+// contact line instead. Entitled claims come back per the inquiry response
+// bundle profile: ClaimResponse first, then each entitled Claim echoed under
+// the fullUrl its request entry used (§spec-33), then the claim's persisted
+// attachments. Entries are addressed by id or by TRN (§spec-47/48); a TRN-
+// form entry must also state the matching patient (§spec-53). The §spec-43
+// productOrService filter silently excludes non-matching claims — client
+// intent, not access control, so exclusions are never counted as suppressed
+// (counting them would leak which claims exist).
 async function handleInquiry(req, res) {
   const auth = req.auth;
   identity.requireScope(auth, 'pa.inquire');
@@ -816,14 +927,28 @@ async function handleInquiry(req, res) {
   const attachmentEntries = [];
   let suppressed = 0;
   for (const requestEntry of requests) {
-    const record = await store.get('claims', requestEntry.resource.id);
-    const entitled =
-      record &&
-      ((auth.role === 'member' && record.state.memberId === auth.memberId) ||
+    const claim = requestEntry.resource;
+    const byId = typeof claim.id === 'string';
+    const record = byId
+      ? await store.get('claims', claim.id)
+      : await findClaimByTrn(claim.identifier);
+    let entitled = Boolean(record);
+    if (entitled) {
+      entitled =
+        (auth.role === 'member' && record.state.memberId === auth.memberId) ||
         (auth.role === 'provider' && record.state.officeId === auth.officeId) ||
-        (auth.role === 'payerReviewer' && record.state.payerOrgId === auth.payerOrgId));
+        (auth.role === 'payerReviewer' && record.state.payerOrgId === auth.payerOrgId);
+      // §spec-53: the TRN form's stated patient must match the claim.
+      if (entitled && !byId && !statedPatientMatches(claim, record)) {
+        entitled = false;
+      }
+    }
     if (!entitled) {
       suppressed += 1;
+      continue;
+    }
+    const filterCodings = collectServiceFilter(claim);
+    if (filterCodings.length > 0 && !claimMatchesServiceFilter(record, filterCodings)) {
       continue;
     }
     // Echo the stored Claim under the fullUrl the request entry used; a
@@ -851,7 +976,7 @@ async function handleInquiry(req, res) {
   if (suppressed > 0) {
     responseEntries.push({
       fullUrl: `urn:uuid:${randomUUID()}`,
-      resource: suppressedOutcome(suppressed),
+      resource: suppressedOutcome(suppressed, suppressionContact()),
     });
   }
 
@@ -859,7 +984,7 @@ async function handleInquiry(req, res) {
     actor: { sub: auth.account.id, role: auth.role },
     action: 'claim.inquired',
     resourceType: 'Claim',
-    resourceId: requests.length === 1 ? requests[0].resource.id : null,
+    resourceId: requests.length === 1 ? (requests[0].resource.id ?? null) : null,
     outcome: suppressed > 0 ? `partial:${suppressed}-suppressed` : 'success',
   });
 

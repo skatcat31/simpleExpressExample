@@ -328,15 +328,24 @@ function validateClaim(claim) {
   validateIdentifier(claim);
   validateInsurance(claim);
 
-  // billablePeriod.start: required by this example as the service-date
-  // fallback for items without dates (the PAS profiles leave it optional —
-  // relaxing this to conf-14 semantics is tracked in the conformance plan).
-  if (!isPlainObject(claim.billablePeriod) || !DATE_RE.test(claim.billablePeriod.start ?? '')) {
-    bad(
-      'Claim.billablePeriod.start is required (a date, or use it as the service-date fallback)',
-      'Claim.billablePeriod.start',
-      'required',
-    );
+  // conf-14: billablePeriod is OPTIONAL in the PAS profiles (base R4 min 0)
+  // — omitting it is never a 4xx. When present it is the service-date
+  // fallback for items without their own dates (documented simplification);
+  // its bounds are validated only when the element (or a bound) is there.
+  if (claim.billablePeriod !== undefined) {
+    if (!isPlainObject(claim.billablePeriod)) {
+      bad('Claim.billablePeriod must be a Period', 'Claim.billablePeriod', 'structure');
+    } else {
+      if (claim.billablePeriod.start !== undefined && !DATE_RE.test(claim.billablePeriod.start)) {
+        bad(
+          'Claim.billablePeriod.start must be a valid FHIR date',
+          'Claim.billablePeriod.start',
+        );
+      }
+      if (claim.billablePeriod.end !== undefined && !DATE_RE.test(claim.billablePeriod.end)) {
+        bad('Claim.billablePeriod.end must be a valid FHIR date', 'Claim.billablePeriod.end');
+      }
+    }
   }
 
   if (!Array.isArray(claim.item) || claim.item.length === 0) {
@@ -644,9 +653,11 @@ export function validateSubmitBundle(body) {
   return { claim, entries, isUpdate, targetId };
 }
 
-// Validate a $inquiry bundle: one or more Claim entries, each with an id.
-// Returns the Claim ENTRIES (not just resources): the response echoes each
-// entitled Claim under the fullUrl its request entry used (§spec-33).
+// Validate a $inquiry bundle: one or more Claim entries, each addressed
+// either by id (direct) or by TRN identifier (§spec-47/48 — resolved by
+// scanning the store). Returns the Claim ENTRIES (not just resources): the
+// response echoes each entitled Claim under the fullUrl its request entry
+// used (§spec-33).
 export function validateInquiryBundle(body) {
   if (!isPlainObject(body) || body.resourceType !== 'Bundle' || !Array.isArray(body.entry) || body.entry.length === 0) {
     throw new HttpError(400, 'Inquiry body must be a Bundle with at least one entry', {
@@ -660,10 +671,68 @@ export function validateInquiryBundle(body) {
     });
   }
   for (const entry of entries) {
-    if (typeof entry.resource.id !== 'string' || !ID_RE.test(entry.resource.id)) {
-      throw new HttpError(400, 'Each inquired Claim must carry a valid id', {
+    const claim = entry.resource;
+    const hasId = typeof claim.id === 'string' && ID_RE.test(claim.id);
+    const hasTrn = (claim.identifier ?? []).some(
+      (identifier) =>
+        typeof identifier?.system === 'string' && typeof identifier?.value === 'string',
+    );
+    if (!hasId && !hasTrn) {
+      throw new HttpError(400, 'Each inquired Claim must carry a valid id or a TRN identifier', {
         issueCode: 'required',
       });
+    }
+    // §spec-53: a TRN-form inquiry must state the patient — the member id
+    // is the access-control anchor when the server resolves by TRN. The
+    // id form addresses the stored claim directly; role-based entitlement
+    // (member/provider-office/payer) governs that path instead.
+    if (!hasId && typeof claim.patient?.reference !== 'string') {
+      throw new HttpError(400, 'Inquiry by TRN identifier must reference a Patient', {
+        issueCode: 'required',
+      });
+    }
+    // §spec-43: item.productOrService carries the requested-service filter.
+    // Shape-check it when present; a missing item list means no filter.
+    if (claim.item !== undefined && !Array.isArray(claim.item)) {
+      throw new HttpError(400, 'Inquiry Claim.item must be an array', { issueCode: 'structure' });
+    }
+    for (const [index, item] of (claim.item ?? []).entries()) {
+      if (!isPlainObject(item)) {
+        throw new HttpError(400, `Inquiry Claim.item[${index}] must be an object`, {
+          issueCode: 'structure',
+        });
+      }
+      const product = item.productOrService;
+      if (product === undefined) {
+        continue;
+      }
+      if (!isPlainObject(product)) {
+        throw new HttpError(
+          400,
+          `Inquiry Claim.item[${index}].productOrService must be a CodeableConcept`,
+          { issueCode: 'structure' },
+        );
+      }
+      if (product.coding !== undefined && !Array.isArray(product.coding)) {
+        throw new HttpError(
+          400,
+          `Inquiry Claim.item[${index}].productOrService.coding must be an array`,
+          { issueCode: 'structure' },
+        );
+      }
+      for (const coding of product.coding ?? []) {
+        if (
+          !isPlainObject(coding) ||
+          typeof coding.system !== 'string' ||
+          typeof coding.code !== 'string'
+        ) {
+          throw new HttpError(
+            400,
+            `Inquiry Claim.item[${index}].productOrService.coding must carry string system and code`,
+            { issueCode: 'structure' },
+          );
+        }
+      }
     }
   }
   return entries;
