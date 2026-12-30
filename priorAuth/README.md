@@ -13,6 +13,7 @@ persisted as **encrypted files** (no database, no Docker).
 - FHIR base URL: <http://localhost:3000/fhir/R4>
 - CapabilityStatement: <http://localhost:3000/fhir/R4/metadata>
 - Mock IdP token endpoint: `POST /idp/token`
+- Mock IdP revocation endpoint: `POST /idp/revoke`
 - JWKS: <http://localhost:3000/idp/.well-known/jwks.json>
 
 ## Requirements
@@ -38,6 +39,10 @@ The server listens on port `3000` by default. Set `PORT` to change it and
 PORT=8080 DATA_DIR=/var/lib/priorauth npm start
 ```
 
+To exercise the whole walkthrough without touching real data: `npm run demo`
+(spawns a throwaway server with an ephemeral key and prints a ✓/✗ line per
+step).
+
 `PA_ENC_KEY` must decode to exactly 32 bytes (AES-256-GCM key). The app refuses
 to start without it and never writes unencrypted records. All record files are
 stored as `v1.<iv>.<tag>.<ciphertext>` (base64), which allows future key
@@ -62,7 +67,7 @@ silent re-key would invalidate every issued token without warning.
 | `IDP_ISSUER` | `http://localhost:<PORT>/idp` | JWT `iss` claim accepted on verification |
 | `IDP_AUDIENCE` | `prior-auth-api` | JWT `aud` claim accepted on verification |
 | `IDP_JWKS_URL` | `<issuer>/.well-known/jwks.json` | JWKS endpoint (allowlist; cached 60s) |
-| `PA_PUBLIC_BASE_URL` | derived from `PORT` | Public origin used in the subscription SSRF allowlist |
+| `PA_PUBLIC_BASE_URL` | derived from `PORT` | Public origin used in the subscription SSRF allowlist and in pagination `link` URLs |
 | `PA_RATE_TOKEN_PER_MIN` | `10` | Per-IP limit on `POST /idp/token` |
 | `PA_RATE_GLOBAL_PER_MIN` | `300` | Per-IP limit on all other routes |
 | `SCRYPT_N` / `SCRYPT_R` / `SCRYPT_P` | `16384` / `8` / `1` | scrypt work factor for passwords |
@@ -86,6 +91,10 @@ provider↔office link, a terminated office↔plan participation) so tests can
 prove terminated relationships are rejected.
 
 ## Walkthrough
+
+Every step below is also scripted end-to-end by `npm run demo`, which spawns
+a throwaway server (ephemeral key, temp data dir, free port) and prints a
+✓/✗ line per step.
 
 ### 1. Get a token
 
@@ -167,9 +176,14 @@ curl -s -X POST "http://localhost:3000/fhir/R4/Claim/$CLAIM_ID/\$review" \
 ```
 
 `decision` is one of `approve`/`deny`/`pended` (whole claim), or `items` with
-per-item `decision` values (`{ "items": [{ "sequence": 1, "decision": "deny" }] }`)
-— exactly one of the two. Decisions land as per-item adjudications carrying the
-PAS `reviewAction` extension and bump the `ClaimResponse` version.
+per-item `decision` values (`{ "items": [{ "sequence": 1, "decision": "deny" }] }`).
+Both may be combined; on overlapping items the whole-claim decision wins.
+Optional enrichment: per-item `approvedUnits` (integer ≥ 0) lands as
+`ClaimResponse.item.detail.quantity`, per-item `reason` (CodeableConcept) lands
+as `adjudication.reason`, and a whole-claim `decision` accepts a shared
+`reason`. Plain decisions without reasons stay valid. Decisions land as
+per-item adjudications carrying the PAS `reviewAction` extension and bump the
+`ClaimResponse` version.
 
 ### 4. Inquire
 
@@ -184,13 +198,17 @@ curl -s -X POST http://localhost:3000/fhir/R4/Claim/$inquiry \
 ```
 
 Each entry is answered or answered-with a suppressed `OperationOutcome` warning
-entry (entitlement failures never leak why).
+entry (entitlement failures never leak why). The response bundle carries the
+stored `Claim`, its `ClaimResponse`, and any attachments persisted at submit
+time (see the deviations note).
 
 ### 5. Update (ClaimUpdate transaction)
 
-Re-submit `$submit` with the same `Claim.id`; items carry PAS extensions
-(`infoChanged` / `infoCancelled`, or `certificationType=3` to cancel the whole
-request). Updates answer `200`. Denied/cancelled claims cannot be updated (`409`).
+Re-submit `$submit` targeting the original claim — either by carrying its
+`Claim.id` or through a `Claim.related` entry naming it (the IG pattern).
+Items carry PAS extensions (`infoChanged` / `infoCancelled`, or
+`certificationType=3` to cancel the whole request). Updates answer `200`.
+Denied/cancelled claims cannot be updated (`409`).
 
 Updates are bound to the **stored** claim: the bundle's patient/insurer must
 match the claim's member/payer, and changed items are re-validated against the
@@ -235,12 +253,37 @@ curl -s http://localhost:3000/fhir/R4/Coverage/coverage-member-alice -H "authori
 Bare ids and `Patient/{id}` references are both accepted for the `patient`
 search parameter. Anyone else's resources answer `404` — existence is hidden.
 
+### 8. Search parameters and pagination
+
+Claim and ClaimResponse searches support:
+
+| Parameter | Form | Meaning |
+| --- | --- | --- |
+| `patient` | `Patient/{id}` or bare id | the member the resource belongs to |
+| `created` | `YYYY-MM-DD`, optionally `ge`/`le`/`gt`/`lt`-prefixed | created-date filter |
+| `insurer` | `Organization/{id}` or bare id | payer organization filter |
+| `_count` | integer (default 20, max 100) | page size |
+| `page` | opaque cursor from the previous response's `link` | next page |
+
+```bash
+curl -s "http://localhost:3000/fhir/R4/Claim?created=ge2027-02-01&_count=1" \
+  -H "authorization: Bearer $TOKEN"
+```
+
+Bundles carry `total` (the FULL match count, not the page size) and a `link`
+array; a `next` link appears only when more pages exist, and it is built from
+the configured public base URL — never from the request's `Host` header. The
+`page` cursor is opaque base64url: treat it as a token, not a number.
+Repeated query parameters (`?created=…&created=…`) are rejected `400`. All of
+these are declared in the CapabilityStatement.
+
 ## API surface
 
 | Endpoint | Methods | Purpose |
 | --- | --- | --- |
 | `/healthz` | GET | Liveness (public, no PHI) |
 | `/idp/token` | POST | Mock IdP: username/password → ES256 JWT |
+| `/idp/revoke` | POST | Mock IdP: denylist a token until it expires (RFC 7009-style) |
 | `/idp/.well-known/jwks.json` | GET | Public JWKS for token verification |
 | `/fhir/R4/metadata` | GET | CapabilityStatement (PAS + example-specific `$review`) |
 | `/fhir/R4/Claim/$submit` | POST | New preauthorization or ClaimUpdate |
@@ -260,11 +303,14 @@ UUID ids.
 
 ## Error conventions
 
-- `401` — authentication failed (bad/expired token, wrong issuer/audience/signature).
+- `401` — authentication failed (bad/expired/revoked token, wrong
+  issuer/audience/signature).
 - `403` — authenticated but wrong scope or role.
 - `404` — nonexistent **or** not-your-resource (existence hiding; a 403 would
   leak whether a resource exists).
 - `409` — lifecycle conflict (e.g. updating a denied/cancelled claim).
+- `412` — `If-Match` precondition failed (the resource changed since you read
+  it; read it again and retry).
 - `429` — rate limited, with `Retry-After`.
 
 The FHIR surface always answers with `OperationOutcome`; every other route with
@@ -282,6 +328,13 @@ plain JSON.
   re-reads provider↔office, office↔plan, and member↔pay-span records from the
   store; a deleted or terminated link invalidates outstanding tokens
   immediately.
+- **Token revocation.** `POST /idp/revoke` (RFC 7009-style, simplified: no
+  client auth — token possession is the proof) verifies the presented token
+  and denylists its `jti` until natural expiry; expired entries are purged
+  lazily. The FHIR surface checks the denylist on every request, so a revoked
+  token stops working immediately despite JWTs being otherwise stateless.
+  Revocations are audited (`token.revoked`); denied uses are audited as
+  `auth.failed` with outcome `revoked`.
 - **ClaimUpdate identity binding.** An update bundle is re-verified against
   the store and must bind to the stored claim's member and payer — a bundle
   valid for member M1 can never mutate M2's claim, and changed items are
@@ -299,8 +352,13 @@ plain JSON.
   (dummy verify) so timing cannot enumerate users.
 - **Audit trail.** Hash-chained JSONL (`data/audit/audit.log.jsonl`) recording
   actor, action, resource ids, and outcome — identifiers only, never PHI.
-  `verify()` reports `{valid, count, brokenAt}`. *Limitation:* the chain is
-  forward-only, so deleting only the last line is undetectable.
+  `verify()` reports `{valid, count, brokenAt, anchor}`. Forward-only chains
+  cannot see tail truncation, so every append also pins the chain head in an
+  encrypted tail anchor (`data/audit/chain-head.json`:
+  `{headHash, count, ts, sig=HMAC-SHA256(head:count)}`) — truncation and
+  whole-log deletion are detected (`anchor: 'mismatch'`). *Limitation:* an
+  adversary holding `PA_ENC_KEY` can recompute and re-encrypt a forged
+  anchor; the anchor raises the bar, it is not a hardware root of trust.
 - **Rate limiting.** Per-IP token endpoint (10/min) and global (300/min), both
   env-tunable; `429` + `Retry-After`.
 - **SSRF guard.** Subscription endpoints restricted to the server's own origin.
@@ -337,11 +395,36 @@ plain JSON.
 - Identification & Authentication Failures: strict JWT validation, rate-limited
   token endpoint, no user enumeration via timing.
 
+## Data integrity tooling
+
+Two read-mostly scripts operate on an existing `DATA_DIR`. **Stop the server
+first** — both assume single ownership of the data directory:
+
+```bash
+PA_ENC_KEY=... DATA_DIR=... npm run verify-data   # read-only integrity check
+PA_ENC_KEY=<old> PA_NEW_KEY=<new> DATA_DIR=... npm run rotate-key [-- --dry-run]
+```
+
+- `verify-data` decrypt-probes every record (store collections, the IdP
+  signing key) and verifies the audit chain including the tail anchor; exit
+  code 0 = everything verifiable under the given key, 1 = any failure. It
+  never writes.
+- `rotate-key` re-encrypts every record under a new `PA_ENC_KEY`. It first
+  verifies the old key decrypts *everything* (aborting before any write
+  otherwise), then re-encrypts all records, the audit log, and the tail
+  anchor atomically (temp file + rename), and finishes with a full
+  verification pass under the new key. `--dry-run` performs the probe only.
+  After a successful rotation, the new key is the only key that can read the
+  data — keep the old key until you are sure.
+
 ## Documented deviations from the IG
 
 - **`$review` is example-specific.** PAS v2.2.1 has no standard decision
   operation (payer backends are black boxes). This example adds
   `POST /Claim/{id}/$review`, declared as an extension in the CapabilityStatement.
+  Its enrichment fields are example-specific too, but map onto standard R4
+  elements: `approvedUnits` → `ClaimResponse.item.detail.quantity`,
+  `reason` → `adjudication.reason`.
 - **Office-level updates/cancels.** Any practitioner at the submitting office
   may update or cancel its claims (bound to the claim's member/payer, audited
   as the actual actor). This follows the X12 278 trading-partner model — the
@@ -354,9 +437,21 @@ plain JSON.
   reason to withdraw a request, and neither PAS nor X12 278 conditions
   cancellation on coverage validity. Item updates keep full coverage
   validation against the stored claim.
-- **Update targeting via `Claim.id`.** ClaimUpdates identify the target claim
-  by carrying its `Claim.id` (simplified); the IG's full pattern chains the
-  update through `Claim.related` references to the original request.
+- **Update targeting: `Claim.id` or `Claim.related`.** ClaimUpdates identify
+  the target claim either by carrying its `Claim.id` or — the IG pattern —
+  through a `Claim.related` entry whose `claim` reference names the original
+  request (`Claim/{id}`, or a `urn:uuid` resolving to a Claim in the bundle).
+  When both forms appear they must agree; conflicting related targets are
+  rejected. `Claim.related` relationship codes are permissive (not validated).
+- **Supporting resources are persisted as attachments.** The IG bundles carry
+  supporting resources alongside the Claim; this example additionally
+  *persists* the clinical ones (DocumentReference, Condition,
+  QuestionnaireResponse, MedicationRequest, Encounter, Location) as the
+  claim's attachments, canonicalizing request-scoped `urn:uuid` references
+  into durable `Type/id` forms. Identity resources (Patient, Coverage,
+  Organization, Practitioner, PractitionerRole) are never copied — the store
+  stays the truth. `$inquiry` returns Claim + ClaimResponse + attachments;
+  ClaimUpdates never mutate or add attachments.
 - **Plan tie-break.** When multiple plans could match, the resolver prefers
   plans where the submitting office has active participation over service-date
   ordering, then falls back to lexicographic plan id. (The IG leaves plan
@@ -372,7 +467,7 @@ plain JSON.
 ## Tests
 
 ```bash
-npm test               # node --test — 13 files, one boot per file
+npm test               # node --test — 20 files, one boot per file
 npm run test:coverage  # c8 with 90% gates on statements/branches/functions/lines
 ```
 

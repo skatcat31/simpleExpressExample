@@ -19,7 +19,13 @@ npm install
 npm start              # requires PA_ENC_KEY (see README)
 npm test               # node --test (each test file runs in its own process)
 npm run test:coverage  # c8, 90% gates on statements/branches/functions/lines
+npm run verify-data    # read-only: decrypt-probe every record + audit anchor check
+npm run rotate-key     # re-encrypt all records under a new PA_ENC_KEY (stop server first)
 ```
+
+`verify-data` and `rotate-key` need `DATA_DIR` (and for rotate-key,
+`PA_ENC_KEY` + `PA_NEW_KEY`) in the environment; see README "Data integrity
+tooling". They are excluded from c8 coverage (`scripts/**` in `.c8rc.json`).
 
 There is no lint step and no build step. Never add a database, Docker, or
 network service — storage is encrypted files under the gitignored `data/`.
@@ -68,6 +74,26 @@ network service — storage is encrypted files under the gitignored `data/`.
   answers with OperationOutcome; everything else with plain JSON.
 - **FHIR resources stay clean.** Internal bookkeeping (store state, audit
   references, adjudication internals) must never appear in a response resource.
+- **If-Match is optional; mismatch is 412.** Concurrency-sensitive writes
+  (`$submit` updates, `$review`) accept an optional `If-Match`; a version
+  mismatch answers `412` (OperationOutcome, code `processing`) — never a
+  silent last-write-wins. Precedence is fixed: 404 → 409 → 412 → 400.
+- **Attachments are clinical entries only.** `$submit` persists
+  DocumentReference/Condition/QuestionnaireResponse/MedicationRequest/
+  Encounter/Location entries as the claim's attachments and canonicalizes
+  urn:uuid references into durable `Type/id` forms. Identity resources
+  (Patient, Coverage, Organization, Practitioner, PractitionerRole) are never
+  copied — the store stays the truth. ClaimUpdates never mutate or add
+  attachments.
+- **Revocation is checked on every authenticated request.**
+  `fhir/middleware/10-auth.js` consults the `revokedTokens` denylist right
+  after signature verification (401 + `auth.failed` audit). Never move the
+  check before signature verification (only IdP-signed tokens can be on the
+  list) and never cache it.
+- **The audit anchor write is part of the audit queue.** `AuditLog.record()`
+  appends the line and then pins the tail anchor in the same serialized step;
+  a failed anchor write rejects that record loudly, but the queue recovers so
+  one failure cannot poison later records.
 
 ## Test conventions
 
@@ -99,8 +125,15 @@ network service — storage is encrypted files under the gitignored `data/`.
 - **jose v6**: `generateKeyPair` takes the JWA id `'ES256'`;
   `setExpirationTime` needs relative strings (`'900s'`) — numbers are absolute
   epoch seconds.
-- The audit log is hash-chained forward-only: deleting only the LAST line is
-  undetectable. Documented limitation — don't claim tamper-evidence beyond it.
+- The audit log is hash-chained forward-only, so tail truncation is pinned by
+  an encrypted tail anchor (`data/audit/chain-head.json`, written after every
+  append; `verify()` reports it as `anchor: 'ok'|'missing'|'mismatch'|'corrupt'|'skipped'`).
+  Honest limitation: an adversary holding PA_ENC_KEY can forge the anchor —
+  don't claim tamper-evidence beyond that.
+- `plugins/audit.js` loads the singleton log at import time (top-level await).
+  Importing it with a wrong PA_ENC_KEY crashes at import — that's why
+  `scripts/rotate-key.mjs` probes with the old key FIRST and imports the audit
+  module only after the probe passes. Keep that ordering if you touch it.
 - `middleware/30-rate-limit.js` exports `pruneIdleBuckets` for tests; keep the
   cleanup interval `unref()`'d.
 - System-date sensitivity: seeded pay spans straddle 2026–2027. Date-dependent
