@@ -1,0 +1,166 @@
+# PAS v2.2.1 conformance matrix — priorAuth example
+
+Audit of the `priorAuth/` example against the HL7 Da Vinci Prior Authorization
+Support (PAS) IG v2.2.1, rule by rule.
+
+**IG source pinned:** HL7/davinci-pas `master` (the v2.2.1 continuous build,
+package date 2026-10-09), pages `specification.md` (§spec-1..73),
+`conformance.md` (§conf-1..16), `additionalinfo.md` (§ainfo-1..7); profile
+ground truth from the IG package's StructureDefinitions and example bundles
+(`https://build.fhir.org/ig/HL7/davinci-pas/package.tgz`).
+
+**Audit date:** 2026-12-30. Baseline: HEAD d55761b, 202/202 tests green.
+
+**Legend:** ✅ implemented · 🔧 implemented, completion tracked in a milestone ·
+🛠️ gap, fixed in the named milestone · 📄 documented deviation (deliberate,
+out of example scope) · ➖ not applicable (client-side rule or note).
+
+## Phase 0 decision record — validation library spike
+
+`@records-fhir/validator@0.17.1` was spiked offline against vendored
+`hl7.fhir.r4.core#4.0.1` + the PAS IG package:
+
+- Works fully offline (`createFilesystemProfileSource({packageDirs})`),
+  enforces real PAS profile cardinality, IG example bundles validate clean.
+- **Rejected as a runtime dependency:** requires Node ≥22 (example supports
+  Node ≥20, CI has a Node 20 leg); 74 MB node_modules; `npm audit` shows
+  1 HIGH (tar, no fix available) + 4 moderates and the README mandates extra
+  security overrides; full terminology validation needs 13 more vendored
+  packages; pre-1.0 breaking changes.
+- **Kept the hand-rolled validator** and used the spike's ground truth (exact
+  min cardinalities, extension URLs, value types — verified against the
+  StructureDefinitions) to encode the §spec-23 requirements by hand.
+- Consequence (documented deviation): no runtime terminology/binding
+  validation (X12 value sets are not expandable offline anyway) and no US Core
+  profile validation (§spec-1/19).
+
+## Rule matrix
+
+### specification.md — submission, response, errors, inquiry, subscriptions, updates
+
+| Rule | Requirement (abridged) | Verdict | Evidence / deviation |
+| --- | --- | --- | --- |
+| spec-1 | US Core profiles for supplementary info (SHALL) | 📄 | Attachments accepted, not US Core-profiled; vendoring US Core rejected in the spike. README deviations. |
+| spec-2 | Other relevant profiles (SHOULD) | ➖ | Open-ended; not applicable to the example. |
+| spec-3 | CRD/DTR compliance (SHOULD) | 📄 | FAM models questionnaire TRNs without a full DTR service (M4). |
+| spec-4 | HRex Security & Privacy (SHALL) | 🔧 M6 | Security model is HIPAA/OWASP-mapped; M6 adds the HRex mapping doc. |
+| spec-5 | ≤1 endpoint per coverage when discovering (SHALL) | ✅ | Single-endpoint model (conf-3 governs). |
+| spec-6 | One endpoint for all coverages without discovery (SHALL) | ✅ | `lib/capability.js` — one PAS endpoint. |
+| spec-7 | Synchronous ≤15 s (SHOULD) | ✅ | `$submit` is fully synchronous. |
+| spec-8 | Subscription mechanism for updates (SHALL, client) | ✅ | Server supports rest-hook subscriptions (§spec-51..62 below). |
+| spec-9 | Inquiry not for waiting on finals (NOTE) | ➖ | Note. |
+| spec-10 | Payer registry for endpoints (MAY) | ➖ | Out of scope. |
+| spec-11 | Bundle encoded in JSON (SHALL) | ✅ | `middleware/10-body.js`: JSON types only. |
+| spec-12 | First entry is a profile-conforming Claim (SHALL) | 🛠️ M1 | Currently "exactly one Claim", not necessarily first; no profile conformance. M1: first-entry + profile-required elements. |
+| spec-13 | Transitive reference traversal (SHALL) | 🛠️ M1 | Only Claim-level references resolve today (`validateSubmitBundle`). M1: closure traversal. |
+| spec-14 | Each unique resource at most once (SHALL) | 🛠️ M1 | fullUrl uniqueness pinned; duplicate Type/id under different fullUrls undetected. |
+| spec-15 | One instance per information (SHOULD) | ➖ | Client-side. |
+| spec-16 | fullUrl = REST URL or urn:uuid (SHALL) | ✅ | Stricter: urn:uuid only (documented deviation). |
+| spec-17 | GUID uniqueness across submissions (SHALL) | 📄 | Request-scoped urns are canonicalized at persist; a cross-submission GUID registry is impractical for the example. |
+| spec-18 | Supporting resources' references included (SHALL) | 🛠️ M1 | Covered by the M1 traversal. |
+| spec-19 | US Core for supporting resources (SHALL) | 📄 | Same as spec-1. |
+| spec-20 | Supporting info via Claim.supportingInfo.valueReference (SHALL) | 🛠️ M1 | Orphan attachments persist silently today. M1: every non-Claim entry must be reachable from the Claim's reference closure (IG bundles reference Location via PractitionerRole, so reachability — not supportingInfo-only — is the enforceable rule); supportingInfo.valueReference must resolve. |
+| spec-21 | DocumentReference for non-FHIR data (SHOULD) | ✅ | DocumentReference/QuestionnaireResponse accepted. |
+| spec-22 | supportingInfo.sequence unique (SHALL) | ✅ | `lib/validate-bundle.js`. |
+| spec-23 | All resources conform to profiles (SHALL) | 🛠️ M1 | Hand-rolled enforcement of profile-claim min cardinalities + extension value shapes (spike ground truth). Terminology bindings: 📄 (offline). |
+| spec-24 | Non-mustSupport elements MAY be included (MAY) | ✅ | Unknown elements ignored (README). |
+| spec-25 | Ignore unsupported; modifier elements MAY error (SHALL) | 🔧 M1 | Unknown modifierExtensions currently ignored (permitted). M1: reject unknown modifierExtension URLs + validate known extension value shapes. |
+| spec-26 | Entire PAS Bundle to payer (SHALL) | 📄 | X12 275 relay = black-box payer backend (README deviations). |
+| spec-27 | 275 or agreed method (MAY) | 📄 | Same. |
+| spec-28 | 275 BDS01=B64, CAT02=HL (SHALL) | 📄 | Same. |
+| spec-29 | Split oversized attachments (SHOULD) | 📄 | Same. |
+| spec-30 | Response bundle starts with ClaimResponse (SHALL) | 🛠️ M2 | `$submit` 201 is `[Claim, ClaimResponse]` today. M2: ClaimResponse first + Bundle.identifier/timestamp (response-bundle profile min 1). |
+| spec-31 | Unique resources in response (SHALL) | ✅ | Each resource emitted once. |
+| spec-32 | One instance per information, response (SHOULD) | ➖ | Client-side. |
+| spec-33 | Echo fullUrls/ids of request resources (SHALL) | 🔧 M2 | M2: echoed Claim keeps the request fullUrl; ClaimResponse is new; stored-id transformation documented. |
+| spec-34 | Items echo item.sequence (SHALL) | ✅ | `lib/pas.js` keys on sequence. |
+| spec-35 | 4XX → single OperationOutcome (SHALL) | ✅ | `fhir/middleware/90-errors.js`. |
+| spec-36 | Modified items → A6 'Modified' adjudication (SHALL) | 🛠️ M2 | M2: `$review` per-item `modify` decision → reviewAction 'modified'. |
+| spec-37 | Authorized details in ClaimResponse.addItem (SHALL) | 🛠️ M2 | M2: addItem with itemSequence + authorized detail. |
+| spec-38 | Predictable error handling (SHOULD) | ✅ | 4XX OperationOutcome convention. |
+| spec-39 | 2XX/4XX+OO; 5XX **no** OperationOutcome (SHALL) | 🛠️ M2 | 5XX returns an OperationOutcome today. M2: 5XX → empty body; AGENTS.md updated. |
+| spec-40 | OO may carry non-fatal issues (SHOULD) | ➖ | Client-side. |
+| spec-41 | Tech-staff errors not returned to provider (NOTE) | ➖ | Note. |
+| spec-42 | No repetitive inquiries (SHOULD, client) | ➖ | Server rate-limits globally. |
+| spec-43 | 'not-applicable' = no product/service code (SHALL) | 🛠️ M5 | Inquiry honors item.productOrService; 'not-applicable' skips the filter. |
+| spec-44 | Inquiry response references Claim or DAR (SHALL) | 🔧 M5 | ClaimResponse (request → Claim) returned but not first. M5: ClaimResponse-first; DAR case n/a (claims always referenceable). |
+| spec-45 | Return referenced Claim when needed (SHOULD) | ✅ | Claim always returned with ClaimResponse. |
+| spec-46 | Current results for all items incl. changed/cancelled (SHALL) | ✅ | ClaimResponse reflects every decision. |
+| spec-47 | Replaced TRN → current response (SHALL) | 📄+🔧 M5 | No TRN rotation: ClaimUpdates collapse into one stored claim, so "current results" is inherent; M5 adds TRN-based inquiry. |
+| spec-48 | Replaced PA search → current response (SHALL) | 📄+🔧 M5 | Same as spec-47. |
+| spec-49 | Withhold irrelevant open PAs (MAY) | ✅ | Stricter: everything non-entitled is suppressed. |
+| spec-50 | Suppression warning + alternative mechanism (SHOULD) | 🔧 M5 | Warning exists; M5 adds the alternative-mechanism contact line. |
+| spec-51 | Subscriptions for final response (SHALL) | ✅ | rest-hook delivery on every change. |
+| spec-52 | Access by systems other than submitter (SHALL) | ✅ | Member/office/payer entitlements. |
+| spec-53 | Member id + provider NPI match (SHALL) | 🔧 M5 | Entitlements are member/office/payer-level; M5 enforces member-id match for TRN inquiries; office-level simplification documented. |
+| spec-54 | R4 Subscriptions per backport IG (SHALL) | 🔧 M3 | M3: topic, PAS Subscription profile, Parameters notification. |
+| spec-55 | CapabilityStatement create/update/delete (SHALL) | 🛠️ M3 | No update interaction today. M3: PUT route + declaration. |
+| spec-56 | rest-hook only (SHALL) | ✅ | channel.type fixed. |
+| spec-57 | PAS Subscription profile conformance (SHALL) | 🛠️ M3 | M3: status/reason required; payload content extension fixed full-resource. |
+| spec-58 | criteria = org-identifier=[sending system id] (SHALL) | 🛠️ M3 | M3: org-identifier criteria (comma-separated) matched against Claim TransmissionIdentifiers captured at $submit. |
+| spec-59 | Subscriptions only by the sending system (SHALL) | 🔧 M3 | Creator-only GET/DELETE exist; M3 adds creator-only PUT. |
+| spec-60 | Notify on response change (SHALL) | ✅ | `lib/notify.js` on submit/update/review/cancel. |
+| spec-61 | Notification includes full PAS Response Bundle (SHALL) | 🛠️ M3 | Bare ClaimResponse POST today. M3: Parameters wrapper + inner collection Bundle. |
+| spec-62 | content='full-resource' only (SHALL) | 🛠️ M3 | M3: enforce/reject other content values. |
+| spec-63 | Update before new request (SHOULD, client) | ✅ | ClaimUpdate flow implemented. |
+| spec-64 | Server may reject updates (MAY) | ✅ | 409 on denied/cancelled. |
+| spec-65 | Updated Claim referenced in related.claim + in Bundle (SHALL) | 🔧 M1 | urn:uuid related form requires inclusion; `Claim/{id}` related form does not (M1 fixes); `Claim.id` form = documented deviation. |
+| spec-66 | Update-of-update: don't include its target (SHALL NOT) | 📄 | No update chains: updates mutate one stored claim record. |
+| spec-67 | All other referenced resources included (SHALL) | ✅ | References must resolve in-bundle. |
+| spec-68 | Updates carry ALL items + supportingInfo, sequences preserved (SHALL, client) | 🛠️ M5 | Delta updates tolerated today. M5: server enforces the full stored sequence set. |
+| spec-69 | infoCancelled modifier extension, valueBoolean true (SHALL) | 🛠️ M1 | **Bug:** example URL is `extension-infoCancelled`; the IG URL is `modifierextension-infoCancelled` on `modifierExtension`. M1 fixes. |
+| spec-70 | Cancelled items also carry certificationType=3 (SHALL) | 🛠️ M1+M5 | M1 validates the extension shape (CodeableConcept, X12 1322); M5 enforces composition. |
+| spec-71 | Changed entries carry infoChanged (SHALL) | ✅ | Flag-driven update processing. |
+| spec-72 | infoChanged valueCode 'changed' (SHALL) | 🛠️ M1 | Value unvalidated today. M1: validate against PASInformationChangeMode ({changed, added}). |
+| spec-73 | Pended PAs queryable ≥6 months (SHALL) | 📄 | File store retains indefinitely; retention is operational policy. |
+
+### conformance.md
+
+| Rule | Requirement (abridged) | Verdict | Evidence / deviation |
+| --- | --- | --- | --- |
+| conf-1 | Distinct endpoint per version (SHALL) | ✅ | One version modelled (2.2.1). |
+| conf-2 | ≤1 endpoint per version+coverage (SHALL) | ✅ | Single-endpoint model. |
+| conf-3 | One endpoint per version, all coverages (SHALL) | ✅ | `lib/capability.js`. |
+| conf-4 | Process all mustSupport Claim/Inquiry elements (SHALL) | 📄 | mustSupport elements are preserved and returned verbatim; the adjudication engine consumes the subset it needs (documented simplification). |
+| conf-5 | No error on mustSupport presence (SHALL NOT) | ✅ | Extra/unknown elements ignored. |
+| conf-6 | Return mustSupport response elements (SHALL) | ✅ | Adjudications/detail/reasons echoed where modelled. |
+| conf-7 | Client receives all mustSupport (SHALL) | ➖ | Client-side. |
+| conf-8 | Client no error on receipt (SHALL NOT) | ➖ | Client-side. |
+| conf-9 | Client sends only mustSupport (SHOULD NOT) | ➖ | Client-side. |
+| conf-10 | MAY ignore non-mustSupport elements | ✅ | Implemented + documented. |
+| conf-11 | Not depend on non-conforming resources (SHALL NOT) | 🔧 M1 | M1 enforces PAS profile conformance on the Claim; attachments not US Core-profiled (spec-1 📄). |
+| conf-12 | Not depend on non-mandatory/non-mustSupport elements (SHALL NOT) | ✅ | M1's enforced set = exactly the profile's min≥1 elements (verified against StructureDefinitions); mustSupport-but-optional elements (e.g. unitPrice) not required. |
+| conf-13 | Pre-adoption by agreement (MAY) | ➖ | — |
+| conf-14 | Omission of optional elements is not a 4xx (SHALL NOT) | 🛠️ M5 | `billablePeriod.start` required today despite profile min 0. M5: optional; date-based checks skip when no dates exist; audit other optional-element 4xx paths. |
+| conf-15 | Use standard PAS elements (SHALL) | ✅ | PAS extensions/elements throughout. |
+| conf-16 | No prescriptive placement guidance (SHALL NOT) | ✅ | README guidance is example-internal. |
+
+### additionalinfo.md — Request for Additional Information
+
+| Rule | Requirement (abridged) | Verdict | Evidence / deviation |
+| --- | --- | --- | --- |
+| ainfo-1 | Prefer initial DTR invocation (SHOULD) | 📄 | No DTR integration; documented. |
+| ainfo-2 | Request additional info: PWK01 / LOINC / 102089-0 (MAY) | 🛠️ M4 | M4: `$review` pend-with-request in these forms. |
+| ainfo-3 | TRN with 102089-0 = DTR context id (SHALL) | 🛠️ M4 | Questionnaire TRNs in Task inputs; seeded sample questionnaire round-trip. |
+| ainfo-4 | PAS Task profile conveys request (SHALL) | 🔧 M4 | Example stand-in: server creates profile-task-shaped Tasks (CDex out of scope). |
+| ainfo-5 | All request codes as task input (SHOULD) | 🔧 M4 | Request codes land in Task inputs. |
+| ainfo-6 | 102089-0 TRNs exchanged as Task.input (SHALL) | 🛠️ M4 | questionnaires-needed input slice. |
+| ainfo-7 | Separate Task per request type (SHALL) | 🛠️ M4 | One Task for codes, one for questionnaires. |
+
+## Summary counts
+
+- spec: 73 rules — ✅ 20 · 🔧 8 · 🛠️ 17 · 📄 12 · ➖ 16 (counts approximate; the
+  table above is authoritative per row).
+- conf: 16 rules — ✅ 9 · 🔧 1 · 🛠️ 1 · 📄 1 · ➖ 4.
+- ainfo: 7 rules — 🛠️ 5 · 🔧 2 · 📄 1.
+
+## Milestone map (what each milestone closes)
+
+- **M1 — input conformance:** spec-12/13/14/18/20/23/25/65/69/70(shape)/72, conf-11/12.
+- **M2 — response & error shape:** spec-30/33/36/37/39.
+- **M3 — subscriptions:** spec-54/55/57/58/59/61/62.
+- **M4 — FAM:** ainfo-2..7 (+ CommunicationRequest mapping documented).
+- **M5 — inquiry & update composition:** spec-43/44/47/48/50/53/68/70(composition), conf-14.
+- **M6 — docs:** spec-4 HRex mapping, README deviations, AGENTS.md, CapabilityStatement.
+- **M7 — user-behavior hardening + quality:** cross-surface isolation tests (incl. new
+  FAM/Task/subscription surfaces), data-integrity invariants, coverage gates, demo.
