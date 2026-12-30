@@ -33,7 +33,8 @@ export function buildCapabilityStatement() {
           'Base path /fhir/R4. Errors are returned as OperationOutcome. ' +
           '401 = missing/invalid token, 403 = wrong scope/role, 404 = nonexistent or not yours, ' +
           '412 = If-Match precondition failed. Reads expose ETag/Last-Modified; writes that ' +
-          'modify an existing resource accept an optional If-Match header (412 on mismatch).',
+          'modify an existing resource accept an optional If-Match header (412 on mismatch). ' +
+          'Searches support _count (default 20, max 100) and an opaque page cursor for pagination.',
         resource: [
           {
             type: 'Claim',
@@ -44,6 +45,18 @@ export function buildCapabilityStatement() {
                 type: 'reference',
                 documentation:
                   'The subject of care. Members may search only their own Patient.',
+              },
+              {
+                name: 'created',
+                type: 'date',
+                documentation:
+                  'The claim creation date. Bare value matches the exact date; ' +
+                  'ge/le/gt/lt prefixes compare. Compared on the date part.',
+              },
+              {
+                name: 'insurer',
+                type: 'reference',
+                documentation: 'Target payer Organization (bare id or Organization/{id}).',
               },
             ],
             operation: [
@@ -65,6 +78,19 @@ export function buildCapabilityStatement() {
                 type: 'reference',
                 documentation:
                   'The subject of care. Members may search only their own Patient.',
+              },
+              {
+                name: 'created',
+                type: 'date',
+                documentation:
+                  'The response creation date. Bare value matches the exact date; ' +
+                  'ge/le/gt/lt prefixes compare.',
+              },
+              {
+                name: 'insurer',
+                type: 'reference',
+                documentation:
+                  'EXAMPLE-SPECIFIC declaration: target payer Organization (bare id or Organization/{id}).',
               },
             ],
           },

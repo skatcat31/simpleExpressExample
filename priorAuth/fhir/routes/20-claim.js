@@ -42,6 +42,13 @@ import {
   suppressedOutcome,
 } from '../../lib/pas.js';
 import { validateInquiryBundle, validateSubmitBundle } from '../../lib/validate-bundle.js';
+import {
+  buildNextLink,
+  matchesCreatedFilter,
+  parseCreatedParam,
+  parseInsurerParam,
+  parsePagination,
+} from '../../lib/search-params.js';
 import { notifyClaimResponseUpdate } from '../../lib/notify.js';
 import audit from '../../plugins/audit.js';
 import identity from '../../plugins/identity.js';
@@ -667,7 +674,38 @@ async function handleSearch(req, res) {
     visible = [];
   }
   visible.sort((a, b) => a.state.createdAt.localeCompare(b.state.createdAt));
-  res.json(searchBundle(visible.map((record) => record.resource), publicBaseUrl()));
+
+  // Optional filters compose with the caller's scope: `created` (date part
+  // of the claim's created dateTime) and `insurer` (resolved payer org).
+  const created = parseCreatedParam(req.query.created);
+  if (created) {
+    visible = visible.filter((record) => matchesCreatedFilter(record.resource.created, created));
+  }
+  const insurer = parseInsurerParam(req.query.insurer);
+  if (insurer) {
+    visible = visible.filter((record) => record.state.payerOrgId === insurer);
+  }
+
+  // Pagination: _count (default 20, cap 100) + opaque page cursor. The next
+  // link is built from the configured public origin, never the Host header.
+  const { count, offset } = parsePagination(req.query);
+  const nextUrl =
+    offset + count < visible.length
+      ? buildNextLink({
+          origin: publicBaseUrl(),
+          path: '/fhir/R4/Claim',
+          query: req.query,
+          offset,
+          count,
+        })
+      : undefined;
+  res.json(
+    searchBundle(
+      visible.map((record) => record.resource),
+      publicBaseUrl(),
+      { count, offset, nextUrl },
+    ),
+  );
 }
 
 async function handleRead(req, res) {

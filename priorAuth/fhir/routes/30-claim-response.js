@@ -8,6 +8,13 @@ import { publicBaseUrl } from '../../lib/config.js';
 import { HttpError } from '../../lib/errors.js';
 import { etagFor, isSafeId } from '../../lib/fhir.js';
 import { searchBundle } from '../../lib/pas.js';
+import {
+  buildNextLink,
+  matchesCreatedFilter,
+  parseCreatedParam,
+  parseInsurerParam,
+  parsePagination,
+} from '../../lib/search-params.js';
 import identity from '../../plugins/identity.js';
 import store from '../../plugins/store.js';
 
@@ -72,7 +79,35 @@ async function handleSearch(req, res) {
   } else {
     visible = [];
   }
-  res.json(searchBundle(visible.map((record) => record.resource), publicBaseUrl()));
+
+  // Optional filters compose with the caller's scope (see 20-claim.js).
+  const created = parseCreatedParam(req.query.created);
+  if (created) {
+    visible = visible.filter((record) => matchesCreatedFilter(record.resource.created, created));
+  }
+  const insurer = parseInsurerParam(req.query.insurer);
+  if (insurer) {
+    visible = visible.filter((record) => record.state.payerOrgId === insurer);
+  }
+
+  const { count, offset } = parsePagination(req.query);
+  const nextUrl =
+    offset + count < visible.length
+      ? buildNextLink({
+          origin: publicBaseUrl(),
+          path: '/fhir/R4/ClaimResponse',
+          query: req.query,
+          offset,
+          count,
+        })
+      : undefined;
+  res.json(
+    searchBundle(
+      visible.map((record) => record.resource),
+      publicBaseUrl(),
+      { count, offset, nextUrl },
+    ),
+  );
 }
 
 async function handleRead(req, res) {

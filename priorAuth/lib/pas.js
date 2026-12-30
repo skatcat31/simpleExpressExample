@@ -101,17 +101,30 @@ export function cancelClaimResponse(response) {
 
 // Bundle helpers -----------------------------------------------------------
 
-export function searchBundle(resources, baseUrl) {
-  return {
+// searchset Bundle builder. Optional pagination: when `count` is given the
+// resources are sliced to [offset, offset+count) and a `next` link is
+// attached when more results remain. `total` is always the FULL match count
+// (FHIR semantics), not the page size. Unpaginated callers (subscriptions)
+// pass no pagination and get every resource.
+export function searchBundle(resources, baseUrl, pagination = {}) {
+  const total = resources.length;
+  const { count, offset = 0, nextUrl } = pagination;
+  const end = Number.isInteger(count) ? Math.min(offset + count, total) : total;
+  const page = resources.slice(Math.min(offset, total), end);
+  const bundle = {
     resourceType: 'Bundle',
     type: 'searchset',
-    total: resources.length,
-    entry: resources.map((resource) => ({
+    total,
+    entry: page.map((resource) => ({
       fullUrl: `${baseUrl}/fhir/R4/${resource.resourceType}/${resource.id}`,
       resource,
       search: { mode: 'match' },
     })),
   };
+  if (typeof nextUrl === 'string' && end < total) {
+    bundle.link = [{ relation: 'next', url: nextUrl }];
+  }
+  return bundle;
 }
 
 export function collectionBundle(...resources) {
