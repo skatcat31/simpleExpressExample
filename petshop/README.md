@@ -157,6 +157,16 @@ at `/openapi.json` is a copy of the checked-in `openapi.json` with the OAuth2
 > operations declare `security`, and pet operations declare least-privilege
 > `read:pets` / `write:pets` scopes per operation.
 
+## Spec provenance
+
+`openapi.json` is derived from the upstream
+[swagger-api/swagger-petstore](https://github.com/swagger-api/swagger-petstore)
+document (Petstore OpenAPI 3.0, v1.0.27), which is licensed under Apache 2.0.
+The checked-in copy has been modified as described in "Spec deviations from
+upstream Petstore" above. This example's own code is MIT-licensed (see
+`LICENSE.md`); the Apache 2.0 terms of the upstream specification document
+are unaffected.
+
 ## curl examples
 
 Set `TOKEN` as shown above. The examples use the seeded record with pet ID `1`.
