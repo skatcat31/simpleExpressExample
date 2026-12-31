@@ -1,14 +1,13 @@
+// Store domain root — mounts at /api/v3/store.
+//
+// Self-mounting per the simpleexpress domain-architecture skill: the recursive
+// createApp loads this folder's routes/ and middleware/ conventions onto a
+// fresh Router; store.service.js (colocated handlers) is never scanned.
+
 import { Router } from 'express';
-import { deleteOrder, getInventory, getOrderById, placeOrder } from './handlers.js';
+import { createApp } from 'simpleexpress';
 
 const router = Router();
+await createApp(router, import.meta.dirname);
 
-router.get('/inventory', getInventory);
-router.post('/order', placeOrder);
-router.get('/order/:orderId', getOrderById);
-router.delete('/order/:orderId', deleteOrder);
-
-export default {
-  path: '/api/v3/store',
-  router,
-};
+export default { path: '/api/v3/store', router };

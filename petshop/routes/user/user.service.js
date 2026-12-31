@@ -231,3 +231,68 @@ export async function deleteUser(req, res, next) {
     next(error);
   }
 }
+// Login and logout (colocated here from the former routes/user/login.js and
+// logout.js handler modules; the route modules in routes/ wire them up).
+
+function sessionToken(req) {
+  const apiKey = req.get('api_key');
+  if (typeof apiKey === 'string' && apiKey.length > 0) {
+    return apiKey;
+  }
+  const header = req.get('authorization');
+  if (typeof header === 'string') {
+    const match = /^Bearer\s+(\S+)$/i.exec(header.trim());
+    if (match) {
+      return match[1];
+    }
+  }
+  return undefined;
+}
+
+export async function login(req, res, next) {
+  try {
+    const { auth, respond } = req.app.locals.plugins;
+    const body = req.body;
+    if (body === null || typeof body !== 'object' || Array.isArray(body) || Buffer.isBuffer(body)) {
+      respond.sendError(req, res, 400, { message: 'Invalid input' });
+      return;
+    }
+    const { username, password, scope } = body;
+    const user = await auth.verify(username, password);
+    if (!user) {
+      respond.sendError(req, res, 400, { message: 'Invalid username/password supplied' });
+      return;
+    }
+
+    // Clients may request a lower-privilege session; unknown scopes are
+    // rejected instead of silently ignored.
+    const requestedScopes = auth.parseScopes(scope);
+    if (requestedScopes === undefined) {
+      respond.sendError(req, res, 400, { message: 'Invalid scope supplied' });
+      return;
+    }
+    const session = await auth.createSession(user.username, requestedScopes);
+    if (!session) {
+      respond.sendError(req, res, 400, { message: 'Invalid scope supplied' });
+      return;
+    }
+
+    res.setHeader('X-Rate-Limit', '1000');
+    res.setHeader('X-Expires-After', session.expiresAt);
+    respond.send(req, res, 200, session.token, 'string');
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function logout(req, res, next) {
+  try {
+    const token = sessionToken(req);
+    if (token) {
+      await req.app.locals.plugins.auth.revoke(token);
+    }
+    res.status(200).end();
+  } catch (error) {
+    next(error);
+  }
+}

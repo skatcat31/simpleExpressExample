@@ -1,27 +1,13 @@
+// Pet domain root — mounts at /api/v3/pet.
+//
+// Self-mounting per the simpleexpress domain-architecture skill: the recursive
+// createApp loads this folder's routes/ and middleware/ conventions onto a
+// fresh Router; pet.service.js (colocated handlers) is never scanned.
+
 import { Router } from 'express';
-import {
-  addPet,
-  deletePet,
-  findPetsByStatus,
-  findPetsByTags,
-  getPetById,
-  updatePet,
-  updatePetWithForm,
-  uploadImage,
-} from './handlers.js';
+import { createApp } from 'simpleexpress';
 
 const router = Router();
+await createApp(router, import.meta.dirname);
 
-router.put('/', updatePet);
-router.post('/', addPet);
-router.get('/findByStatus', findPetsByStatus);
-router.get('/findByTags', findPetsByTags);
-router.get('/:petId', getPetById);
-router.post('/:petId', updatePetWithForm);
-router.delete('/:petId', deletePet);
-router.post('/:petId/uploadImage', uploadImage);
-
-export default {
-  path: '/api/v3/pet',
-  router,
-};
+export default { path: '/api/v3/pet', router };

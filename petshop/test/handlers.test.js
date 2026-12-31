@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import * as petHandlers from '../routes/pet/handlers.js';
-import * as storeHandlers from '../routes/store/handlers.js';
-import * as userHandlers from '../routes/user/handlers.js';
-import login from '../routes/user/login.js';
-import logout from '../routes/user/logout.js';
+import * as petHandlers from '../routes/pet/pet.service.js';
+import * as storeHandlers from '../routes/store/store.service.js';
+import * as userHandlers from '../routes/user/user.service.js';
+import { login, logout } from '../routes/user/user.service.js';
 
 const boom = new Error('boom');
 

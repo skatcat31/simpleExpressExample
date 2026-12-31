@@ -334,11 +334,20 @@ plan.md                   # implementation milestone plan
 .c8rc.json                # coverage reports and 90% minimum gates
 .github/workflows/ci.yml  # test matrix and coverage pipeline
 routes/
-  docs/index.js           # /docs Swagger UI and /openapi.json copy
-  oauth/index.js          # local implicit-grant login page
-  pet/                    # /api/v3/pet handlers and router
-  store/                  # /api/v3/store handlers and router
-  user/                   # /api/v3/user handlers, login/logout, router
+  docs/                   # /docs Swagger UI and /openapi.json
+    index.js              # self-mounting domain entry: { path: '/', router }
+    docs.service.js       # colocated OpenAPI handler (never scanned)
+    routes/               # 10-openapi-json.js, 20-swagger-ui.js
+  oauth/                  # local implicit-grant login page
+    index.js              # self-mounting domain entry: { path: '/api/v3/oauth', router }
+    oauth.service.js      # colocated form rendering and authorize handlers
+    routes/               # 10-authorize.js (GET + POST /authorize)
+  pet/                    # /api/v3/pet
+    index.js              # self-mounting domain entry: { path: '/api/v3/pet', router }
+    pet.service.js        # colocated handlers (never scanned)
+    routes/               # one module per endpoint, numbered for mount order
+  store/                  # /api/v3/store (same shape as pet/)
+  user/                   # /api/v3/user (same shape; login/logout are route modules)
 middleware/
   00-access-logger.js     # simple request logging (passwords redacted)
   01-security-headers.js  # CSP, nosniff, frame/referrer/policy hardening
@@ -370,10 +379,19 @@ test/
   store-edge.test.js      # filesystem failure and auth store edges
 ```
 
-`simpleexpress` auto-loads `routes/`, `middleware/`, and `plugins/` by filename,
-so route modules default-export `{ path, router }`, middleware modules default-export
+`simpleexpress` (2.3.x) auto-loads `routes/`, `middleware/`, and `plugins/` by
+filename. Every `routes/` entry is a domain folder: its `index.js` is
+self-mounting — `createApp(Router(), import.meta.dirname)` recursively loads the
+folder's `routes/` and `middleware/` conventions onto a fresh Router, and the
+module exports `{ path, router }` for the root scan to mount. Route modules
+default-export `{ path, router }`, middleware modules default-export
 `{ before, after, middleware }`, and plugin modules default-export the value
-placed under `app.locals.plugins`.
+placed under `app.locals.plugins`. Colocated files (`*.service.js`) are never
+scanned; route modules import them directly. Numbered filenames control mount
+order (e.g. `/findByStatus` before `/:petId`), and parameterized segments are
+registered on the module's own router because Express 5 scopes `req.params` to
+the router that matched the layer. See the `simpleexpress-domain-architecture`
+agent skill (shipped with the package) for the full conventions.
 
 ## Testing
 

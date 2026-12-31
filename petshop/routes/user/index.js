@@ -1,25 +1,13 @@
+// User domain root — mounts at /api/v3/user.
+//
+// Self-mounting per the simpleexpress domain-architecture skill: the recursive
+// createApp loads this folder's routes/ and middleware/ conventions onto a
+// fresh Router; user.service.js (colocated handlers) is never scanned.
+
 import { Router } from 'express';
-import {
-  createUser,
-  createUsersWithListInput,
-  deleteUser,
-  getUserByName,
-  updateUser,
-} from './handlers.js';
-import login from './login.js';
-import logout from './logout.js';
+import { createApp } from 'simpleexpress';
 
 const router = Router();
+await createApp(router, import.meta.dirname);
 
-router.post('/', createUser);
-router.post('/createWithList', createUsersWithListInput);
-router.post('/login', login);
-router.get('/logout', logout);
-router.get('/:username', getUserByName);
-router.put('/:username', updateUser);
-router.delete('/:username', deleteUser);
-
-export default {
-  path: '/api/v3/user',
-  router,
-};
+export default { path: '/api/v3/user', router };
