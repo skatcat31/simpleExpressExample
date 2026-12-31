@@ -742,9 +742,14 @@ advisories with no non-breaking fix; the pin matches the petshop example.
 priorAuth/
 ├── index.js              # entry: listens, graceful SIGTERM/SIGINT shutdown
 ├── app.js                # SimpleExpress createApp (autoloader mounts routes/)
-├── routes/               # convention routes: /healthz, /demo/webhook, /idp, /fhir/R4
-├── idp/                  # mock IdP: signing plugin, token + JWKS routes
-├── fhir/                 # FHIR sub-app: auth middleware + operation routes
+├── routes/               # domain folders, each self-mounting: index.js runs
+│                         #   createApp(Router(), import.meta.dirname) and
+│                         #   exports { path, router } for the root scan
+│   ├── demo-webhook/     # /demo/webhook: subscription rest-hook receiver
+│   ├── fhir/             # /fhir/R4: routes/ (operations) + middleware/ (auth, errors)
+│   ├── health/           # /healthz: liveness probe
+│   └── idp/              # /idp: mock IdP — colocated signing.js helper,
+│                         #   routes/ (token, JWKS, discovery, revocation)
 ├── middleware/           # access log, security headers, body, rate limit, errors
 ├── plugins/              # store (encrypted FileStore), crypto, audit, identity,
 │                         #   passwords, tokens

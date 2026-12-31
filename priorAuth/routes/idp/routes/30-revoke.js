@@ -13,10 +13,10 @@
 
 import Ajv from 'ajv';
 import { Router } from 'express';
-import { HttpError } from '../../lib/errors.js';
-import audit from '../../plugins/audit.js';
-import store from '../../plugins/store.js';
-import { verifyRawToken } from '../../plugins/tokens.js';
+import { HttpError } from '../../../lib/errors.js';
+import audit from '../../../plugins/audit.js';
+import store from '../../../plugins/store.js';
+import { verifyRawToken } from '../../../plugins/tokens.js';
 
 const ajv = new Ajv({ allErrors: false });
 const revokeSchema = ajv.compile({

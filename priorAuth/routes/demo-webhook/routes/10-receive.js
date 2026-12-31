@@ -5,11 +5,12 @@
 // subscription endpoints are restricted to this server's own origin at
 // creation time (SSRF guard), so this receiver is only reachable by the
 // server itself. It validates the minimal notification shape and never
-// trusts the payload beyond that.
+// trusts the payload beyond that. Mounted at /demo/webhook by the
+// demo-webhook domain root.
 
 import { Router } from 'express';
-import audit from '../plugins/audit.js';
-import { HttpError } from '../lib/errors.js';
+import audit from '../../../plugins/audit.js';
+import { HttpError } from '../../../lib/errors.js';
 
 const router = Router();
 
@@ -45,4 +46,4 @@ router.post('/', async (req, res, next) => {
   }
 });
 
-export default { path: '/demo/webhook', router };
+export default { path: '/', router };

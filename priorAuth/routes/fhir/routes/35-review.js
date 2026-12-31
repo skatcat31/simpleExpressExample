@@ -13,13 +13,13 @@
 // "attachmentRequests" (LOINC attachment codes, X12 755 PWK01 codes, or the
 // single 102089-0 questionnaire code). Each request type becomes a PAS Task
 // profile resource the provider completes via $submit-attachment (see
-// fhir/routes/36-task.js and lib/fam.js).
+// routes/fhir/routes/36-task.js and lib/fam.js).
 
 import { Router } from 'express';
 import Ajv from 'ajv';
-import { publicBaseUrl } from '../../lib/config.js';
-import { HttpError } from '../../lib/errors.js';
-import { ifMatchMatches, isSafeId } from '../../lib/fhir.js';
+import { publicBaseUrl } from '../../../lib/config.js';
+import { HttpError } from '../../../lib/errors.js';
+import { ifMatchMatches, isSafeId } from '../../../lib/fhir.js';
 import {
   REVIEW_APPROVED,
   REVIEW_DENIED,
@@ -28,8 +28,8 @@ import {
   applyItemDecision,
   bumpVersion,
   pasResponseBundle,
-} from '../../lib/pas.js';
-import { notifyClaimResponseUpdate } from '../../lib/notify.js';
+} from '../../../lib/pas.js';
+import { notifyClaimResponseUpdate } from '../../../lib/notify.js';
 import {
   TASK_CODE_ATTACHMENT,
   TASK_CODE_QUESTIONNAIRE,
@@ -38,10 +38,10 @@ import {
   groupAttachmentRequests,
   normalizeAttachmentRequest,
   resolveQuestionnaireTrn,
-} from '../../lib/fam.js';
-import audit from '../../plugins/audit.js';
-import identity from '../../plugins/identity.js';
-import store from '../../plugins/store.js';
+} from '../../../lib/fam.js';
+import audit from '../../../plugins/audit.js';
+import identity from '../../../plugins/identity.js';
+import store from '../../../plugins/store.js';
 
 const ajv = new Ajv({ allErrors: false });
 const reviewSchema = ajv.compile({

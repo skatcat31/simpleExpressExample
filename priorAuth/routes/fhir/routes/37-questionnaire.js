@@ -10,10 +10,10 @@
 // channel). Unknown ids are 404.
 
 import { Router } from 'express';
-import { HttpError } from '../../lib/errors.js';
-import { isSafeId } from '../../lib/fhir.js';
-import identity from '../../plugins/identity.js';
-import store from '../../plugins/store.js';
+import { HttpError } from '../../../lib/errors.js';
+import { isSafeId } from '../../../lib/fhir.js';
+import identity from '../../../plugins/identity.js';
+import store from '../../../plugins/store.js';
 
 const router = Router();
 

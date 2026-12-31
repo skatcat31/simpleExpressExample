@@ -6,7 +6,7 @@
 // (service unavailable/timeout, resubmission may succeed) and SHALL NOT
 // return an OperationOutcome. Detail is logged server-side only.
 
-import { issueTypeFor, operationOutcome } from '../../lib/errors.js';
+import { issueTypeFor, operationOutcome } from '../../../lib/errors.js';
 
 function errorStatus(error) {
   if (Number.isInteger(error?.status) && error.status >= 400 && error.status < 600) {

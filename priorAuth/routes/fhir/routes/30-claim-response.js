@@ -4,19 +4,19 @@
 // (existence-hidden).
 
 import { Router } from 'express';
-import { publicBaseUrl } from '../../lib/config.js';
-import { HttpError } from '../../lib/errors.js';
-import { etagFor, isSafeId } from '../../lib/fhir.js';
-import { searchBundle } from '../../lib/pas.js';
+import { publicBaseUrl } from '../../../lib/config.js';
+import { HttpError } from '../../../lib/errors.js';
+import { etagFor, isSafeId } from '../../../lib/fhir.js';
+import { searchBundle } from '../../../lib/pas.js';
 import {
   buildNextLink,
   matchesCreatedFilter,
   parseCreatedParam,
   parseInsurerParam,
   parsePagination,
-} from '../../lib/search-params.js';
-import identity from '../../plugins/identity.js';
-import store from '../../plugins/store.js';
+} from '../../../lib/search-params.js';
+import identity from '../../../plugins/identity.js';
+import store from '../../../plugins/store.js';
 
 const router = Router();
 

@@ -1,4 +1,4 @@
-// 404 fallback. Runs after all routes (including the mounted sub-apps).
+// 404 fallback. Runs after all routes (including the mounted domain folders).
 // FHIR paths answer with OperationOutcome; everything else with JSON.
 
 import { isFhirPath } from '../lib/config.js';

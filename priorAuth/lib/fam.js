@@ -9,7 +9,7 @@
 // everything a documentation-assembly service needs (payer endpoint, the
 // service line via the paLineNumber extension, the requested codes or the
 // TRN that stands in for the DTR context id — §ainfo-3/§ainfo-6). The
-// provider completes them through $submit-attachment (fhir/routes/
+// provider completes them through $submit-attachment (routes/fhir/routes/
 // 36-task.js), which appends the resource to the claim's attachments and
 // flips the Task to completed.
 

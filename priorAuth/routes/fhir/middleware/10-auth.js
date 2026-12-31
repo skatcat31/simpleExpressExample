@@ -15,12 +15,12 @@
 // token but the claimed identity no longer holds (link terminated, account
 // disabled).
 
-import { HttpError } from '../../lib/errors.js';
-import { SCOPES_BY_ROLE } from '../../lib/config.js';
-import audit from '../../plugins/audit.js';
-import identity from '../../plugins/identity.js';
-import store from '../../plugins/store.js';
-import { verifyAccessToken } from '../../plugins/tokens.js';
+import { HttpError } from '../../../lib/errors.js';
+import { SCOPES_BY_ROLE } from '../../../lib/config.js';
+import audit from '../../../plugins/audit.js';
+import identity from '../../../plugins/identity.js';
+import store from '../../../plugins/store.js';
+import { verifyAccessToken } from '../../../plugins/tokens.js';
 
 async function auditFailure(payload, reason) {
   await audit

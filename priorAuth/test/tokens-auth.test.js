@@ -1,7 +1,7 @@
 // Authentication matrix: strict JWT verification (plugins/tokens.js),
-// the FHIR auth middleware (fhir/middleware/10-auth.js), and the mock IdP
-// endpoints (idp/routes/*). Every token-level failure must be a generic 401;
-// identity that no longer holds is a 403.
+// the FHIR auth middleware (routes/fhir/middleware/10-auth.js), and the mock
+// IdP endpoints (routes/idp/routes/*). Every token-level failure must be a
+// generic 401; identity that no longer holds is a 403.
 
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';

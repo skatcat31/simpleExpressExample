@@ -20,8 +20,8 @@
 // silent until updated to 'active'). 'error' is server-set only.
 
 import { Router } from 'express';
-import { publicBaseUrl } from '../../lib/config.js';
-import { HttpError } from '../../lib/errors.js';
+import { publicBaseUrl } from '../../../lib/config.js';
+import { HttpError } from '../../../lib/errors.js';
 import {
   BACKPORT_FILTER_CRITERIA,
   BACKPORT_PAYLOAD_CONTENT,
@@ -31,11 +31,11 @@ import {
   fhirId,
   isSafeId,
   nowIso,
-} from '../../lib/fhir.js';
-import { searchBundle } from '../../lib/pas.js';
-import audit from '../../plugins/audit.js';
-import identity from '../../plugins/identity.js';
-import store from '../../plugins/store.js';
+} from '../../../lib/fhir.js';
+import { searchBundle } from '../../../lib/pas.js';
+import audit from '../../../plugins/audit.js';
+import identity from '../../../plugins/identity.js';
+import store from '../../../plugins/store.js';
 
 const router = Router();
 

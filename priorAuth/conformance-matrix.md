@@ -74,7 +74,7 @@ out of example scope) · ➖ not applicable (client-side rule or note).
 | spec-32 | One instance per information, response (SHOULD) | ➖ | Client-side. |
 | spec-33 | Echo fullUrls/ids of request resources (SHALL) | ✅ | Echoed resources keep the request fullUrl and identifier; the ClaimResponse is new (`urn:uuid:<its id>` + rfc:3986 identifier). Canonicalized identity references echo under Type/id (store ids) — documented transformation. |
 | spec-34 | Items echo item.sequence (SHALL) | ✅ | R4's `ClaimResponse.item.itemSequence` mirrors `Claim.item.sequence`; adjudication keys on it. |
-| spec-35 | 4XX → single OperationOutcome (SHALL) | ✅ | `fhir/middleware/90-errors.js`. |
+| spec-35 | 4XX → single OperationOutcome (SHALL) | ✅ | `routes/fhir/middleware/90-errors.js`. |
 | spec-36 | Modified items → A6 'Modified' adjudication (SHALL) | ✅ | `$review` per-item `modify` → X12 306 A6 in the nested reviewAction extension; `approvedUnits` only valid with `modify` (partial-quantity approval IS the modify case). Decisions map: approve→A1, deny→A3, pended→A4, cancel→C. |
 | spec-37 | Authorized details in ClaimResponse.addItem (SHALL) | ✅ | modify produces `addItem` linked by itemSequence: productOrService copied from the requested item, quantity + itemAuthorizedDetail extension, adjudicated A1 under the same authorization number; re-decisions replace it. |
 | spec-38 | Predictable error handling (SHOULD) | ✅ | 4XX OperationOutcome convention. |

@@ -1,8 +1,8 @@
 // Demo token endpoint: username/password -> signed ES256 JWT.
 //
 // A real deployment fronts this with a proper IdP (Keycloak, Entra ID, ...);
-// the example keeps a mock IdP as a SimpleExpress sub-app so the whole
-// flow is self-contained. Security notes:
+// the example keeps a mock IdP as a self-mounting domain folder (routes/idp/)
+// so the whole flow is self-contained. Security notes:
 //   - scrypt-hashed credentials (never plaintext);
 //   - constant work factor even for unknown usernames (dummy hash verify)
 //     so response timing does not enable user enumeration;
@@ -13,12 +13,12 @@
 import Ajv from 'ajv';
 import { randomBytes } from 'node:crypto';
 import { Router } from 'express';
-import { SCOPES_BY_ROLE, TOKEN_TTL_SECONDS } from '../../lib/config.js';
-import { HttpError } from '../../lib/errors.js';
-import audit from '../../plugins/audit.js';
-import { hashPassword, verifyPassword } from '../../plugins/passwords.js';
-import store from '../../plugins/store.js';
-import signing from '../plugins/signing.js';
+import { SCOPES_BY_ROLE, TOKEN_TTL_SECONDS } from '../../../lib/config.js';
+import { HttpError } from '../../../lib/errors.js';
+import audit from '../../../plugins/audit.js';
+import { hashPassword, verifyPassword } from '../../../plugins/passwords.js';
+import store from '../../../plugins/store.js';
+import signing from '../signing.js';
 
 const ajv = new Ajv({ allErrors: false });
 const loginSchema = ajv.compile({

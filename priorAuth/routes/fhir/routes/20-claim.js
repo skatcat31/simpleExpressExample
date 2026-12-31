@@ -14,7 +14,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
-import { publicBaseUrl, suppressionContact } from '../../lib/config.js';
+import { publicBaseUrl, suppressionContact } from '../../../lib/config.js';
 import {
   ATTACHMENT_RESOURCE_TYPES,
   DATA_ABSENT_NOT_APPLICABLE,
@@ -33,8 +33,8 @@ import {
   meta,
   nowIso,
   resolveReference,
-} from '../../lib/fhir.js';
-import { HttpError } from '../../lib/errors.js';
+} from '../../../lib/fhir.js';
+import { HttpError } from '../../../lib/errors.js';
 import {
   REVIEW_CANCELLED,
   REVIEW_DENIED,
@@ -47,23 +47,23 @@ import {
   pasResponseBundle,
   searchBundle,
   suppressedOutcome,
-} from '../../lib/pas.js';
+} from '../../../lib/pas.js';
 import {
   collectReferences,
   validateInquiryBundle,
   validateSubmitBundle,
-} from '../../lib/validate-bundle.js';
+} from '../../../lib/validate-bundle.js';
 import {
   buildNextLink,
   matchesCreatedFilter,
   parseCreatedParam,
   parseInsurerParam,
   parsePagination,
-} from '../../lib/search-params.js';
-import { notifyClaimResponseUpdate } from '../../lib/notify.js';
-import audit from '../../plugins/audit.js';
-import identity from '../../plugins/identity.js';
-import store from '../../plugins/store.js';
+} from '../../../lib/search-params.js';
+import { notifyClaimResponseUpdate } from '../../../lib/notify.js';
+import audit from '../../../plugins/audit.js';
+import identity from '../../../plugins/identity.js';
+import store from '../../../plugins/store.js';
 
 const NPI_SYSTEM = 'http://hl7.org/fhir/us/core/StructureDefinition/us-core-npi';
 

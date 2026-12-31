@@ -1,4 +1,6 @@
-// IdP signing plugin: ES256 keypair lifecycle.
+// IdP signing helper: ES256 keypair lifecycle. Colocated in the idp domain —
+// router-mode domains never load plugins/ folders, so the token and
+// well-known routes import this module directly.
 //
 // The keypair is generated on first start into data/keys/idp-signing.key
 // (encrypted at rest with PA_ENC_KEY like every other secret, file mode

@@ -3,8 +3,8 @@
 // point of a JWKS endpoint.
 
 import { Router } from 'express';
-import { SCOPES_BY_ROLE, issuer } from '../../lib/config.js';
-import signing from '../plugins/signing.js';
+import { SCOPES_BY_ROLE, issuer } from '../../../lib/config.js';
+import signing from '../signing.js';
 
 const router = Router();
 
