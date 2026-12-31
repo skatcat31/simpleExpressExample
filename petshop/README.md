@@ -388,10 +388,13 @@ default-export `{ path, router }`, middleware modules default-export
 `{ before, after, middleware }`, and plugin modules default-export the value
 placed under `app.locals.plugins`. Colocated files (`*.service.js`) are never
 scanned; route modules import them directly. Numbered filenames control mount
-order (e.g. `/findByStatus` before `/:petId`), and parameterized segments are
-registered on the module's own router because Express 5 scopes `req.params` to
-the router that matched the layer. See the `simpleexpress-domain-architecture`
-agent skill (shipped with the package) for the full conventions.
+order (e.g. `/findByStatus` before `/:petId`). Parameterized endpoints
+declare the param on the module's mount path (`path: '/:petId'`) and create
+the module router with `Router({ mergeParams: true })`: Express consumes
+mount-path params at the mount boundary, so the opt-in is what delivers them
+to the handler. See the `simpleexpress-domain-architecture` agent skill
+(shipped with the package — its Route Parameters section) for the full
+conventions.
 
 ## Testing
 

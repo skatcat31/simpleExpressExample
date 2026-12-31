@@ -35,7 +35,7 @@
     "express": "^5.3.0",
     "express-openapi-validator": "^5.9.2",
     "fast-xml-parser": "^5.12.2",
-    "simpleexpress": "^2.3.0",
+    "simpleexpress": "^2.3.1",
     "swagger-ui-express": "^5.0.1"
   },
   "devDependencies": {

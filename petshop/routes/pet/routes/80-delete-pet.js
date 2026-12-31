@@ -1,10 +1,11 @@
 // DELETE /api/v3/pet/:petId — delete a pet.
+// The :petId mount param reaches the handler via the mergeParams opt-in.
 
 import { Router } from 'express';
 import { deletePet } from '../pet.service.js';
 
-const router = Router();
+const router = Router({ mergeParams: true });
 
-router.delete('/:petId', deletePet);
+router.delete('/', deletePet);
 
-export default { path: '/', router };
+export default { path: '/:petId', router };

@@ -1,14 +1,15 @@
 // GET /api/v3/pet/:petId — find a pet by id.
 //
-// The :petId segment is registered on this module's own router (not on the
-// mount path): Express 5 scopes req.params to the router that matched the
-// layer, so mount-path params would not reach the handler.
+// The mount path carries :petId (folder hierarchy mirrors the URL). Express
+// consumes mount-path params at the mount boundary, so this router opts into
+// mergeParams to deliver them to the handler — a plain Router() would see
+// req.params = {}.
 
 import { Router } from 'express';
 import { getPetById } from '../pet.service.js';
 
-const router = Router();
+const router = Router({ mergeParams: true });
 
-router.get('/:petId', getPetById);
+router.get('/', getPetById);
 
-export default { path: '/', router };
+export default { path: '/:petId', router };

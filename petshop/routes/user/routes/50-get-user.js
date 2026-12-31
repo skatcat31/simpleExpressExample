@@ -1,14 +1,15 @@
 // GET /api/v3/user/:username — get a user by name (owner session required).
 //
-// The :username segment is registered on this module's own router: Express 5
-// scopes req.params to the router that matched the layer, so mount-path
-// params would not reach the handler.
+// The mount path carries :username (folder hierarchy mirrors the URL).
+// Express consumes mount-path params at the mount boundary, so this router
+// opts into mergeParams to deliver them to the handler — a plain Router()
+// would see req.params = {}.
 
 import { Router } from 'express';
 import { getUserByName } from '../user.service.js';
 
-const router = Router();
+const router = Router({ mergeParams: true });
 
-router.get('/:username', getUserByName);
+router.get('/', getUserByName);
 
-export default { path: '/', router };
+export default { path: '/:username', router };

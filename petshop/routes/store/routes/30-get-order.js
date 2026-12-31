@@ -1,14 +1,15 @@
 // GET /api/v3/store/order/:orderId — find an order by id.
 //
-// The :orderId segment is registered on this module's own router: Express 5
-// scopes req.params to the router that matched the layer, so mount-path
-// params would not reach the handler.
+// The mount path carries :orderId (folder hierarchy mirrors the URL).
+// Express consumes mount-path params at the mount boundary, so this router
+// opts into mergeParams to deliver them to the handler — a plain Router()
+// would see req.params = {}.
 
 import { Router } from 'express';
 import { getOrderById } from '../store.service.js';
 
-const router = Router();
+const router = Router({ mergeParams: true });
 
-router.get('/:orderId', getOrderById);
+router.get('/', getOrderById);
 
-export default { path: '/order', router };
+export default { path: '/order/:orderId', router };
