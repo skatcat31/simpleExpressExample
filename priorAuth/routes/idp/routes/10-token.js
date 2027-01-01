@@ -15,9 +15,6 @@ import { randomBytes } from 'node:crypto';
 import { Router } from 'express';
 import { SCOPES_BY_ROLE, TOKEN_TTL_SECONDS } from '../../../lib/config.js';
 import { HttpError } from '../../../lib/errors.js';
-import audit from '../../../plugins/audit.js';
-import { hashPassword, verifyPassword } from '../../../plugins/passwords.js';
-import store from '../../../plugins/store.js';
 import signing from '../signing.js';
 
 const ajv = new Ajv({ allErrors: false });
@@ -32,7 +29,13 @@ const loginSchema = ajv.compile({
 });
 
 // Equalizes timing for unknown usernames: we always run one scrypt verify.
-const DUMMY_HASH = await hashPassword(randomBytes(32).toString('hex'));
+// Computed lazily on first login (memoized) so this module imports no plugin
+// singletons — the passwords plugin arrives with req.app.locals.plugins.
+let dummyHashPromise;
+function dummyHash(passwords) {
+  dummyHashPromise ??= passwords.hashPassword(randomBytes(32).toString('hex'));
+  return dummyHashPromise;
+}
 
 function linkClaims(account) {
   const links = account.links ?? {};
@@ -52,6 +55,7 @@ const router = Router();
 
 router.post('/', async (req, res, next) => {
   try {
+    const { audit, passwords, store } = req.app.locals.plugins;
     if (!loginSchema(req.body)) {
       throw new HttpError(400, 'username and password are required', {
         oauthError: 'invalid_request',
@@ -61,7 +65,10 @@ router.post('/', async (req, res, next) => {
     const accounts = await store.list('accounts');
     const account = accounts.find((candidate) => candidate.username === username);
 
-    const ok = await verifyPassword(account?.passwordHash ?? DUMMY_HASH, password);
+    const ok = await passwords.verifyPassword(
+      account?.passwordHash ?? (await dummyHash(passwords)),
+      password,
+    );
     if (!account || !ok) {
       await audit.record({
         actor: { sub: 'anonymous', role: 'unknown' },

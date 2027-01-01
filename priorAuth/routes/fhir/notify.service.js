@@ -23,15 +23,12 @@
 
 import { randomUUID } from 'node:crypto';
 
-import { publicBaseUrl } from './config.js';
+import { publicBaseUrl } from '../../lib/config.js';
 import {
   BACKPORT_FILTER_CRITERIA,
   PAS_SUBSCRIPTION_TOPIC,
   nowIso,
-} from './fhir.js';
-import audit from '../plugins/audit.js';
-import store from '../plugins/store.js';
-
+} from './fhir.service.js';
 const DELIVERY_TIMEOUT_MS = 5_000;
 
 // The org-identifier filter list of a stored Subscription, or null when it
@@ -106,7 +103,11 @@ function notificationBody(subscription, responseBundle, eventNumber) {
 // Bundle (§spec-61) the change is announced with — the same bundle the
 // triggering operation returns its caller. Returns the number of targeted
 // subscriptions (delivery outcomes are audited, never thrown).
-export async function notifyClaimResponseUpdate(claimRecord, responseBundle) {
+// `plugins` is the caller's `req.app.locals.plugins` (audit + store): the
+// function runs inside a request but is not itself a handler, so the plugins
+// arrive by argument like every other plugin consumer in this domain.
+export async function notifyClaimResponseUpdate(claimRecord, responseBundle, plugins) {
+  const { audit, store } = plugins;
   const senderId = claimRecord?.state?.interchangeSenderID;
   if (typeof senderId !== 'string' || senderId === '') {
     // Claims without TransmissionIdentifiers have no sending system to

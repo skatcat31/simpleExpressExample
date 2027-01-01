@@ -45,14 +45,14 @@ out of example scope) · ➖ not applicable (client-side rule or note).
 | spec-3 | CRD/DTR compliance (SHOULD) | 📄 | FAM models questionnaire TRNs (TRN-keyed Questionnaire stand-in) without a full DTR service; CommunicationRequest mapping documented, not implemented. |
 | spec-4 | HRex Security & Privacy (SHALL) | ✅ | Every HRex requirement (sec-1…sec-20 + Da Vinci Guiding Principles) mapped onto the implementation in `HRex-mapping.md`; deployment-level items (TLS/mTLS, consent stack) documented as such. |
 | spec-5 | ≤1 endpoint per coverage when discovering (SHALL) | ✅ | Single-endpoint model (conf-3 governs). |
-| spec-6 | One endpoint for all coverages without discovery (SHALL) | ✅ | `lib/capability.js` — one PAS endpoint. |
+| spec-6 | One endpoint for all coverages without discovery (SHALL) | ✅ | `routes/fhir/capability.service.js` — one PAS endpoint. |
 | spec-7 | Synchronous ≤15 s (SHOULD) | ✅ | `$submit` is fully synchronous. |
 | spec-8 | Subscription mechanism for updates (SHALL, client) | ✅ | Server supports rest-hook subscriptions (§spec-51..62 below). |
 | spec-9 | Inquiry not for waiting on finals (NOTE) | ➖ | Note. |
 | spec-10 | Payer registry for endpoints (MAY) | ➖ | Out of scope. |
 | spec-11 | Bundle encoded in JSON (SHALL) | ✅ | `middleware/10-body.js`: JSON types only. |
-| spec-12 | First entry is a profile-conforming Claim (SHALL) | ✅ | First entry must be the Claim; profile-required elements enforced (`lib/validate-bundle.js`, spike ground truth). |
-| spec-13 | Transitive reference traversal (SHALL) | ✅ | BFS closure from the Claim over every reference; all must resolve in-bundle (`lib/validate-bundle.js`). |
+| spec-12 | First entry is a profile-conforming Claim (SHALL) | ✅ | First entry must be the Claim; profile-required elements enforced (`routes/fhir/validate-bundle.service.js`, spike ground truth). |
+| spec-13 | Transitive reference traversal (SHALL) | ✅ | BFS closure from the Claim over every reference; all must resolve in-bundle (`routes/fhir/validate-bundle.service.js`). |
 | spec-14 | Each unique resource at most once (SHALL) | ✅ | Duplicate fullUrl and duplicate Type/id rejected; Claims exempt — an update payload and its echoed target share the target id in the `Claim.id` form (documented deviation). |
 | spec-15 | One instance per information (SHOULD) | ➖ | Client-side. |
 | spec-16 | fullUrl = REST URL or urn:uuid (SHALL) | ✅ | Stricter: urn:uuid only (documented deviation). |
@@ -61,15 +61,15 @@ out of example scope) · ➖ not applicable (client-side rule or note).
 | spec-19 | US Core for supporting resources (SHALL) | 📄 | Same as spec-1. |
 | spec-20 | Supporting info via Claim.supportingInfo.valueReference (SHALL) | ✅ | Every attachment-type entry (Condition, DocumentReference, QuestionnaireResponse, MedicationRequest, Encounter, Location) must be declared via `Claim.supportingInfo[].valueReference` (sequence + category + resolvable reference) — unreachable ones are rejected too. Identity entries (Patient/Coverage/Organization/Practitioner/PractitionerRole) are never persisted; the store stays the truth. |
 | spec-21 | DocumentReference for non-FHIR data (SHOULD) | ✅ | DocumentReference/QuestionnaireResponse accepted. |
-| spec-22 | supportingInfo.sequence unique (SHALL) | ✅ | `lib/validate-bundle.js`. |
-| spec-23 | All resources conform to profiles (SHALL) | ✅ | Hand-rolled enforcement of profile-claim min cardinalities + extension value shapes (`lib/validate-bundle.js`, spike ground truth). Terminology bindings: 📄 (offline). |
+| spec-22 | supportingInfo.sequence unique (SHALL) | ✅ | `routes/fhir/validate-bundle.service.js`. |
+| spec-23 | All resources conform to profiles (SHALL) | ✅ | Hand-rolled enforcement of profile-claim min cardinalities + extension value shapes (`routes/fhir/validate-bundle.service.js`, spike ground truth). Terminology bindings: 📄 (offline). |
 | spec-24 | Non-mustSupport elements MAY be included (MAY) | ✅ | Unknown elements ignored (README). |
 | spec-25 | Ignore unsupported; modifier elements MAY error (SHALL) | ✅ | Unknown modifierExtension URLs rejected (allowlist: infoCancelled); known extension value shapes validated (infoChanged ∈ {changed, added}, certificationType/serviceItemRequestType CodeableConcept, itemTraceNumber valueIdentifier). Unknown plain extensions ignored. |
 | spec-26 | Entire PAS Bundle to payer (SHALL) | 📄 | X12 275 relay = black-box payer backend (README deviations). |
 | spec-27 | 275 or agreed method (MAY) | 📄 | Same. |
 | spec-28 | 275 BDS01=B64, CAT02=HL (SHALL) | 📄 | Same. |
 | spec-29 | Split oversized attachments (SHOULD) | 📄 | Same. |
-| spec-30 | Response bundle starts with ClaimResponse (SHALL) | ✅ | `$submit`/ClaimUpdate answer with the PAS response bundle (`lib/pas.js pasResponseBundle`): ClaimResponse first under `urn:uuid:<its id>`, `Bundle.identifier` (urn:uuid) + `timestamp`, profile-pas-response-bundle. |
+| spec-30 | Response bundle starts with ClaimResponse (SHALL) | ✅ | `$submit`/ClaimUpdate answer with the PAS response bundle (`routes/fhir/pas.service.js pasResponseBundle`): ClaimResponse first under `urn:uuid:<its id>`, `Bundle.identifier` (urn:uuid) + `timestamp`, profile-pas-response-bundle. |
 | spec-31 | Unique resources in response (SHALL) | ✅ | Each resource emitted once (BFS echo dedupes by Type/id). |
 | spec-32 | One instance per information, response (SHOULD) | ➖ | Client-side. |
 | spec-33 | Echo fullUrls/ids of request resources (SHALL) | ✅ | Echoed resources keep the request fullUrl and identifier; the ClaimResponse is new (`urn:uuid:<its id>` + rfc:3986 identifier). Canonicalized identity references echo under Type/id (store ids) — documented transformation. |
@@ -99,7 +99,7 @@ out of example scope) · ➖ not applicable (client-side rule or note).
 | spec-57 | PAS Subscription profile conformance (SHALL) | ✅ | status/reason/criteria/channel enforced; criteria fixed to the topic canonical; payload content fixed `full-resource`. No handshake (delivered immediately) — deviation. |
 | spec-58 | criteria = org-identifier=[sending system id] (SHALL) | ✅ | `backport-filter-criteria` `org-identifier=<id>[,<id>…]` (required) matched against the `interchangeSenderID` captured from Claim TransmissionIdentifiers at $submit; claims without it never match — deviation. |
 | spec-59 | Subscriptions only by the sending system (SHALL) | ✅ | Creator-only CRUD; filter ids must equal the creator's office identifier; claims validate their sender id against the submitting office. |
-| spec-60 | Notify on response change (SHALL) | ✅ | `lib/notify.js` on submit/update/review/cancel, org-identifier matched. |
+| spec-60 | Notify on response change (SHALL) | ✅ | `routes/fhir/notify.service.js` on submit/update/review/cancel, org-identifier matched. |
 | spec-61 | Notification includes full PAS Response Bundle (SHALL) | ✅ | history Bundle `[Parameters, PAS Response Bundle (ClaimResponse + Claim)]` per the IG notification example. |
 | spec-62 | content='full-resource' only (SHALL) | ✅ | `full-resource` enforced; id-only and other content values rejected 400. |
 | spec-63 | Update before new request (SHOULD, client) | ✅ | ClaimUpdate flow implemented. |
@@ -111,7 +111,7 @@ out of example scope) · ➖ not applicable (client-side rule or note).
 | spec-69 | infoCancelled modifier extension, valueBoolean true (SHALL) | ✅ | URL fixed to `modifierextension-infoCancelled`, carried on `modifierExtension` with `valueBoolean: true`; plain `extension` arrays are rejected for it (§spec-25 modifier allowlist). |
 | spec-70 | Cancelled items also carry certificationType=3 (SHALL) | ✅ | Extension shape validated in M1; M5 enforces the composition: an `infoCancelled` item must also carry certificationType 3 (400 otherwise; the unknown-sequence check wins over it). Whole-claim cancel (claim-level certType 3) cancels every stored item without per-item certificationType (§spec-67: "no items needed"). |
 | spec-71 | Changed entries carry infoChanged (SHALL) | ✅ | Flag-driven update processing. |
-| spec-72 | infoChanged valueCode 'changed' (SHALL) | ✅ | valueCode validated against PASInformationChangeMode ({changed, added}) in `lib/validate-bundle.js`. |
+| spec-72 | infoChanged valueCode 'changed' (SHALL) | ✅ | valueCode validated against PASInformationChangeMode ({changed, added}) in `routes/fhir/validate-bundle.service.js`. |
 | spec-73 | Pended PAs queryable ≥6 months (SHALL) | 📄 | File store retains indefinitely; retention is operational policy. |
 
 ### conformance.md
@@ -120,7 +120,7 @@ out of example scope) · ➖ not applicable (client-side rule or note).
 | --- | --- | --- | --- |
 | conf-1 | Distinct endpoint per version (SHALL) | ✅ | One version modelled (2.2.1). |
 | conf-2 | ≤1 endpoint per version+coverage (SHALL) | ✅ | Single-endpoint model. |
-| conf-3 | One endpoint per version, all coverages (SHALL) | ✅ | `lib/capability.js`. |
+| conf-3 | One endpoint per version, all coverages (SHALL) | ✅ | `routes/fhir/capability.service.js`. |
 | conf-4 | Process all mustSupport Claim/Inquiry elements (SHALL) | 📄 | mustSupport elements are preserved and returned verbatim; the adjudication engine consumes the subset it needs (documented simplification). |
 | conf-5 | No error on mustSupport presence (SHALL NOT) | ✅ | Extra/unknown elements ignored. |
 | conf-6 | Return mustSupport response elements (SHALL) | ✅ | Adjudications/detail/reasons echoed where modelled. |
@@ -128,7 +128,7 @@ out of example scope) · ➖ not applicable (client-side rule or note).
 | conf-8 | Client no error on receipt (SHALL NOT) | ➖ | Client-side. |
 | conf-9 | Client sends only mustSupport (SHOULD NOT) | ➖ | Client-side. |
 | conf-10 | MAY ignore non-mustSupport elements | ✅ | Implemented + documented. |
-| conf-11 | Not depend on non-conforming resources (SHALL NOT) | ✅ | PAS profile conformance enforced on the Claim (`lib/validate-bundle.js`); attachments not US Core-profiled (spec-1 📄). |
+| conf-11 | Not depend on non-conforming resources (SHALL NOT) | ✅ | PAS profile conformance enforced on the Claim (`routes/fhir/validate-bundle.service.js`); attachments not US Core-profiled (spec-1 📄). |
 | conf-12 | Not depend on non-mandatory/non-mustSupport elements (SHALL NOT) | ✅ | M1's enforced set = exactly the profile's min≥1 elements (verified against StructureDefinitions); mustSupport-but-optional elements (e.g. unitPrice) not required. |
 | conf-13 | Pre-adoption by agreement (MAY) | ➖ | — |
 | conf-14 | Omission of optional elements is not a 4xx (SHALL NOT) | ✅+📄 | `billablePeriod` is optional (bounds validated only when present; date-based checks skip when no dates exist anywhere). Audit of the other optional-element 4xx paths: `priority` is base-R4-required (min 1 — not a deviation); `Claim.insurer` stays required in this example (profile-optional) because payer/plan resolution anchors on it and inquiry/update bundles carry no Coverage to derive a payer from — documented deviation. |

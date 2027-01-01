@@ -29,7 +29,7 @@
 // expandable offline and the example ships no terminology service
 // (documented deviation). Value SHAPES are enforced.
 
-import { HttpError } from './errors.js';
+import { HttpError } from '../../lib/errors.js';
 import {
   ALLOWED_BUNDLE_RESOURCE_TYPES,
   ATTACHMENT_RESOURCE_TYPES,
@@ -41,7 +41,7 @@ import {
   certificationTypeCodes,
   hasExtension,
   hasModifierExtension,
-} from './fhir.js';
+} from './fhir.service.js';
 
 const ID_RE = /^[A-Za-z0-9-.]{1,64}$/;
 const FULLURL_RE = /^urn:uuid:[0-9a-fA-F-]{36}$/;

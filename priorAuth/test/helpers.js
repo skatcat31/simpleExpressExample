@@ -107,7 +107,7 @@ export async function demoTokens(baseUrl) {
 export const MEMBER_ID_SYSTEM = 'http://example.org/fhir/member-id';
 
 // PAS extension URLs / X12 code systems used by the fixtures (mirrors
-// lib/fhir.js; kept literal here so tests stay readable).
+// routes/fhir/fhir.service.js; kept literal here so tests stay readable).
 export const PAS_EXT = {
   SERVICE_ITEM_REQUEST_TYPE:
     'http://hl7.org/fhir/us/davinci-pas/StructureDefinition/extension-serviceItemRequestType',

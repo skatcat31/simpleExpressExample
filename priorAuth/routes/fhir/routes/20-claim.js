@@ -33,7 +33,7 @@ import {
   meta,
   nowIso,
   resolveReference,
-} from '../../../lib/fhir.js';
+} from '../fhir.service.js';
 import { HttpError } from '../../../lib/errors.js';
 import {
   REVIEW_CANCELLED,
@@ -47,23 +47,20 @@ import {
   pasResponseBundle,
   searchBundle,
   suppressedOutcome,
-} from '../../../lib/pas.js';
+} from '../pas.service.js';
 import {
   collectReferences,
   validateInquiryBundle,
   validateSubmitBundle,
-} from '../../../lib/validate-bundle.js';
+} from '../validate-bundle.service.js';
 import {
   buildNextLink,
   matchesCreatedFilter,
   parseCreatedParam,
   parseInsurerParam,
   parsePagination,
-} from '../../../lib/search-params.js';
-import { notifyClaimResponseUpdate } from '../../../lib/notify.js';
-import audit from '../../../plugins/audit.js';
-import identity from '../../../plugins/identity.js';
-import store from '../../../plugins/store.js';
+} from '../search-params.service.js';
+import { notifyClaimResponseUpdate } from '../notify.service.js';
 
 const NPI_SYSTEM = 'http://hl7.org/fhir/us/core/StructureDefinition/us-core-npi';
 
@@ -71,7 +68,8 @@ const router = Router();
 
 // Resolve the bundle Patient to a member by (system, value) pairs: a member
 // id is only meaningful together with its issuing system.
-async function findPatientMember(patientResource) {
+async function findPatientMember(patientResource, plugins) {
+  const { identity } = plugins;
   for (const identifier of patientResource?.identifier ?? []) {
     const member = await identity.findMemberByMemberId(identifier?.system, identifier?.value);
     if (member) {
@@ -81,7 +79,8 @@ async function findPatientMember(patientResource) {
   return undefined;
 }
 
-async function resolvePractitionerResource(resource) {
+async function resolvePractitionerResource(resource, plugins) {
+  const { identity, store } = plugins;
   if (!resource || resource.resourceType !== 'Practitioner') {
     return undefined;
   }
@@ -164,7 +163,8 @@ function parsePatientParam(value) {
 // bundle's member/payer) and ClaimUpdates (the stored claim's plan): items
 // are always validated against current store state, never against the
 // bundle's asserted context alone.
-async function validateItemsAgainstPlan(memberId, plan, officeId, claim) {
+async function validateItemsAgainstPlan(memberId, plan, officeId, claim, plugins) {
+  const { identity } = plugins;
   for (const item of claim.item) {
     const coding = item.productOrService?.coding?.[0];
     const product = await identity.findProductByServiceCode(plan.id, coding?.code);
@@ -206,7 +206,8 @@ async function validateItemsAgainstPlan(memberId, plan, officeId, claim) {
 
 // Resolve member, payer org, practitioner, plan, and per-date coverage.
 // Throws HttpError(400/403) with client-safe diagnostics on any failure.
-async function resolveClaimContext(auth, claim, entries) {
+async function resolveClaimContext(auth, claim, entries, plugins) {
+  const { identity } = plugins;
   const patientResource = resolveReference(entries, claim.patient?.reference);
   const insurerResource = resolveReference(entries, claim.insurer?.reference);
   const providerResource = resolveReference(entries, claim.provider?.reference);
@@ -221,7 +222,7 @@ async function resolveClaimContext(auth, claim, entries) {
     });
   }
 
-  const member = await findPatientMember(patientResource);
+  const member = await findPatientMember(patientResource, plugins);
   if (!member) {
     throw new HttpError(400, 'Patient identifier does not match a known member', {
       issueCode: 'invariant',
@@ -240,7 +241,7 @@ async function resolveClaimContext(auth, claim, entries) {
     });
   }
 
-  const practitioner = await resolvePractitionerResource(providerResource);
+  const practitioner = await resolvePractitionerResource(providerResource, plugins);
   if (!practitioner) {
     throw new HttpError(400, 'Claim.provider does not match a known practitioner', {
       issueCode: 'invariant',
@@ -298,14 +299,15 @@ async function resolveClaimContext(auth, claim, entries) {
   );
   const plan = ranked[0].plan;
 
-  await validateItemsAgainstPlan(member.id, plan, auth.officeId, claim);
+  await validateItemsAgainstPlan(member.id, plan, auth.officeId, claim, plugins);
 
   return { member, payerOrg, practitioner, plan, serviceDates };
 }
 
 // Persist a claim record together with its ClaimResponse store record.
 // Both arguments are full store records: {id, resource, state}.
-async function persistClaim(record, responseRecord) {
+async function persistClaim(record, responseRecord, plugins) {
+  const { store } = plugins;
   record.state.responseId = responseRecord.id;
   record.state.updatedAt = nowIso();
   await store.put('claims', record.id, record);
@@ -370,7 +372,8 @@ function crossCheckCoverage(claim, entries) {
 //     coverage-{memberId} convention.
 // References that cannot be mapped (urns without an entry, PractitionerRole,
 // unresolvable identifiers) are left as-is — documented example behavior.
-async function buildCanonicalReferences(entries, claim, context) {
+async function buildCanonicalReferences(entries, claim, context, plugins) {
+  const { identity } = plugins;
   const canonical = new Map();
   const patientResource = resolveReference(entries, claim.patient?.reference);
 
@@ -389,7 +392,7 @@ async function buildCanonicalReferences(entries, claim, context) {
     }
     let mapped;
     if (resource.resourceType === 'Patient') {
-      const member = await findPatientMember(resource);
+      const member = await findPatientMember(resource, plugins);
       if (member) {
         mapped = `Patient/${member.id}`;
       }
@@ -402,7 +405,7 @@ async function buildCanonicalReferences(entries, claim, context) {
       }
     } else if (resource.resourceType === 'Practitioner') {
       if (typeof resource.id === 'string') {
-        const practitioner = await resolvePractitionerResource(resource);
+        const practitioner = await resolvePractitionerResource(resource, plugins);
         if (practitioner) {
           mapped = `Practitioner/${practitioner.id}`;
         }
@@ -500,6 +503,8 @@ function buildResponseEcho(entries, claim, claimResponse, canonical = new Map())
 }
 
 async function handleSubmit(req, res) {
+  const plugins = req.app.locals.plugins;
+  const { audit, identity } = plugins;
   const auth = req.auth;
   identity.requireScope(auth, 'pa.submit');
   const { claim, entries, isUpdate, targetId } = validateSubmitBundle(req.body);
@@ -514,7 +519,7 @@ async function handleSubmit(req, res) {
     return;
   }
 
-  const context = await resolveClaimContext(auth, claim, entries);
+  const context = await resolveClaimContext(auth, claim, entries, plugins);
   crossCheckCoverage(claim, entries);
 
   // §spec-58: capture the interchange sender id (X12 ISA06) the claim
@@ -544,7 +549,7 @@ async function handleSubmit(req, res) {
   // Canonicalize request-scoped references before persistence, then collect
   // the clinical/supporting entries as claim attachments. Identity resources
   // are NOT copied — the store stays the truth (see buildCanonicalReferences).
-  const canonical = await buildCanonicalReferences(entries, claim, context);
+  const canonical = await buildCanonicalReferences(entries, claim, context, plugins);
   const rewrite = (ref) => canonical.get(ref.toLowerCase()) ?? ref;
   mapReferences(claim, rewrite);
   const attachments = entries
@@ -588,7 +593,7 @@ async function handleSubmit(req, res) {
       payerOrgId: record.state.payerOrgId,
     },
   };
-  await persistClaim(record, responseRecord);
+  await persistClaim(record, responseRecord, plugins);
 
   await audit.record({
     actor: { sub: auth.account.id, role: auth.role },
@@ -603,7 +608,7 @@ async function handleSubmit(req, res) {
     responseResource,
     buildResponseEcho(entries, claim, responseResource, canonical),
   );
-  await notifyClaimResponseUpdate(record, responseBundle);
+  await notifyClaimResponseUpdate(record, responseBundle, plugins);
 
   res.status(201).json(responseBundle);
 }
@@ -616,7 +621,8 @@ async function handleSubmit(req, res) {
 // provider: office-level authorization (the X12 278 trading-partner model)
 // lets a colleague at the owning office act, and the audit trail records the
 // actual actor.
-async function bindUpdateIdentity(auth, claim, entries, existing) {
+async function bindUpdateIdentity(auth, claim, entries, existing, plugins) {
+  const { identity } = plugins;
   const patientResource = resolveReference(entries, claim.patient?.reference);
   const insurerResource = resolveReference(entries, claim.insurer?.reference);
   if (!patientResource || patientResource.resourceType !== 'Patient') {
@@ -630,7 +636,7 @@ async function bindUpdateIdentity(auth, claim, entries, existing) {
     });
   }
 
-  const member = await findPatientMember(patientResource);
+  const member = await findPatientMember(patientResource, plugins);
   if (!member) {
     throw new HttpError(400, 'Patient identifier does not match a known member', {
       issueCode: 'invariant',
@@ -652,6 +658,7 @@ async function bindUpdateIdentity(auth, claim, entries, existing) {
 
   const practitioner = await resolvePractitionerResource(
     resolveReference(entries, claim.provider?.reference),
+    plugins,
   );
   if (!practitioner) {
     throw new HttpError(400, 'Claim.provider does not match a known practitioner', {
@@ -668,20 +675,23 @@ async function bindUpdateIdentity(auth, claim, entries, existing) {
 // ClaimUpdate items are re-validated against the STORED claim's member and
 // plan (coverage, products, office participation) — current store state, not
 // the bundle's asserted context.
-async function validateUpdatedItems(auth, claim, existing) {
+async function validateUpdatedItems(auth, claim, existing, plugins) {
+  const { identity } = plugins;
   const plan = await identity.getPlan(existing.state.planId);
   if (!plan) {
     // Same fail-loud stance as a missing ClaimResponse: a dangling plan
     // reference is server-side corruption, never a silent pass.
     throw new Error('Plan missing for claim');
   }
-  await validateItemsAgainstPlan(existing.state.memberId, plan, auth.officeId, claim);
+  await validateItemsAgainstPlan(existing.state.memberId, plan, auth.officeId, claim, plugins);
 }
 
 // ClaimUpdate: cancel the whole request (certificationType=3), cancel items
 // (infoCancelled), or modify/add items (infoChanged). Denied or cancelled
 // requests can never be updated (PAS Additional Notes: submit a new request).
 async function handleUpdate(req, res, auth, claim, entries) {
+  const plugins = req.app.locals.plugins;
+  const { audit, store } = plugins;
   const existing = await store.get('claims', claim.id);
   if (!existing || existing.state.officeId !== auth.officeId) {
     // Existence-hidden: another office's claim reads as "not found".
@@ -710,7 +720,7 @@ async function handleUpdate(req, res, auth, claim, entries) {
     throw new Error('ClaimResponse missing for claim');
   }
 
-  await bindUpdateIdentity(auth, claim, entries, existing);
+  await bindUpdateIdentity(auth, claim, entries, existing, plugins);
 
   // Whole-request cancel: certificationType code 3 (Cancel) in the claim's
   // own extension (IG update section; the example's cancel shortcut).
@@ -735,7 +745,7 @@ async function handleUpdate(req, res, auth, claim, entries) {
     cancelClaimResponse(response.resource);
     bumpVersion(existing.resource);
     bumpVersion(response.resource);
-    await persistClaim(existing, response);
+    await persistClaim(existing, response, plugins);
     await audit.record({
       actor: { sub: auth.account.id, role: auth.role },
       action: 'claim.cancelled',
@@ -747,7 +757,7 @@ async function handleUpdate(req, res, auth, claim, entries) {
       response.resource,
       buildResponseEcho(entries, existing.resource, response.resource),
     );
-    await notifyClaimResponseUpdate(existing, responseBundle);
+    await notifyClaimResponseUpdate(existing, responseBundle, plugins);
     res.status(200).json(responseBundle);
     return;
   }
@@ -768,7 +778,7 @@ async function handleUpdate(req, res, auth, claim, entries) {
     }
   }
 
-  await validateUpdatedItems(auth, claim, existing);
+  await validateUpdatedItems(auth, claim, existing, plugins);
 
   const changedItems = (claim.item ?? []).filter((item) => hasExtension(item, EXTENSION_INFO_CHANGED));
   // §spec-69: the cancel marker is a MODIFIER extension on the item.
@@ -826,7 +836,7 @@ async function handleUpdate(req, res, auth, claim, entries) {
 
   bumpVersion(existing.resource);
   bumpVersion(response.resource);
-  await persistClaim(existing, response);
+  await persistClaim(existing, response, plugins);
   await audit.record({
     actor: { sub: auth.account.id, role: auth.role },
     action: 'claim.updated',
@@ -838,7 +848,7 @@ async function handleUpdate(req, res, auth, claim, entries) {
     response.resource,
     buildResponseEcho(entries, existing.resource, response.resource),
   );
-  await notifyClaimResponseUpdate(existing, responseBundle);
+  await notifyClaimResponseUpdate(existing, responseBundle, plugins);
   res.status(200).json(responseBundle);
 }
 
@@ -848,7 +858,8 @@ async function handleUpdate(req, res, auth, claim, entries) {
 // exactly what §spec-47/48 require (the IG's REF-NT/REF-BB replacement
 // extensions do not exist in the R4 package; documented in README). The
 // scan is example-scale: a production server would index TRNs.
-async function findClaimByTrn(identifiers) {
+async function findClaimByTrn(identifiers, plugins) {
+  const { store } = plugins;
   const wanted = (identifiers ?? []).filter(
     (identifier) =>
       typeof identifier?.system === 'string' && typeof identifier?.value === 'string',
@@ -918,6 +929,8 @@ function claimMatchesServiceFilter(record, codings) {
 // intent, not access control, so exclusions are never counted as suppressed
 // (counting them would leak which claims exist).
 async function handleInquiry(req, res) {
+  const plugins = req.app.locals.plugins;
+  const { audit, identity, store } = plugins;
   const auth = req.auth;
   identity.requireScope(auth, 'pa.inquire');
   const requests = validateInquiryBundle(req.body);
@@ -931,7 +944,7 @@ async function handleInquiry(req, res) {
     const byId = typeof claim.id === 'string';
     const record = byId
       ? await store.get('claims', claim.id)
-      : await findClaimByTrn(claim.identifier);
+      : await findClaimByTrn(claim.identifier, plugins);
     let entitled = Boolean(record);
     if (entitled) {
       entitled =
@@ -994,6 +1007,7 @@ async function handleInquiry(req, res) {
 // GET /Claim?patient=... — member: own resources only (404 otherwise,
 // existence-hidden); provider: own office; payer reviewer: own payer.
 async function handleSearch(req, res) {
+  const { identity, store } = req.app.locals.plugins;
   const auth = req.auth;
   const isMember = identity.hasScope(auth, 'member.read');
   const isProviderSide = identity.hasScope(auth, 'pa.inquire');
@@ -1069,6 +1083,7 @@ async function handleSearch(req, res) {
 }
 
 async function handleRead(req, res) {
+  const { store } = req.app.locals.plugins;
   const auth = req.auth;
   const id = req.params.id;
   if (!isSafeId(id)) {

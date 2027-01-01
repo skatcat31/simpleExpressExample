@@ -6,17 +6,15 @@
 import { Router } from 'express';
 import { publicBaseUrl } from '../../../lib/config.js';
 import { HttpError } from '../../../lib/errors.js';
-import { etagFor, isSafeId } from '../../../lib/fhir.js';
-import { searchBundle } from '../../../lib/pas.js';
+import { etagFor, isSafeId } from '../fhir.service.js';
+import { searchBundle } from '../pas.service.js';
 import {
   buildNextLink,
   matchesCreatedFilter,
   parseCreatedParam,
   parseInsurerParam,
   parsePagination,
-} from '../../../lib/search-params.js';
-import identity from '../../../plugins/identity.js';
-import store from '../../../plugins/store.js';
+} from '../search-params.service.js';
 
 const router = Router();
 
@@ -40,6 +38,7 @@ function parsePatientParam(value) {
 }
 
 async function handleSearch(req, res) {
+  const { identity, store } = req.app.locals.plugins;
   const auth = req.auth;
   const isMember = identity.hasScope(auth, 'member.read');
   const isProviderSide = identity.hasScope(auth, 'pa.inquire');
@@ -111,6 +110,7 @@ async function handleSearch(req, res) {
 }
 
 async function handleRead(req, res) {
+  const { store } = req.app.locals.plugins;
   const auth = req.auth;
   const id = req.params.id;
   if (!isSafeId(id)) {

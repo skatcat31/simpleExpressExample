@@ -11,14 +11,13 @@
 
 import { Router } from 'express';
 import { HttpError } from '../../../lib/errors.js';
-import { isSafeId } from '../../../lib/fhir.js';
-import identity from '../../../plugins/identity.js';
-import store from '../../../plugins/store.js';
+import { isSafeId } from '../fhir.service.js';
 
 const router = Router();
 
 router.get('/:id', async (req, res, next) => {
   try {
+    const { identity, store } = req.app.locals.plugins;
     const auth = req.auth;
     if (!identity.hasScope(auth, 'pa.inquire') && !identity.hasScope(auth, 'pa.review')) {
       throw new HttpError(403, 'Questionnaire read requires the pa.inquire or pa.review scope', {

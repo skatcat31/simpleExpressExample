@@ -14,8 +14,8 @@
 // next-page link is always built from the configured public base URL — never
 // from the request's Host header.
 
-import { HttpError } from './errors.js';
-import { isSafeId } from './fhir.js';
+import { HttpError } from '../../lib/errors.js';
+import { isSafeId } from './fhir.service.js';
 
 export const DEFAULT_PAGE_SIZE = 20;
 export const MAX_PAGE_SIZE = 100;

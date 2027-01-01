@@ -9,13 +9,13 @@
 // demo-webhook domain root.
 
 import { Router } from 'express';
-import audit from '../../../plugins/audit.js';
 import { HttpError } from '../../../lib/errors.js';
 
 const router = Router();
 
 router.post('/', async (req, res, next) => {
   try {
+    const { audit } = req.app.locals.plugins;
     const body = req.body;
     if (!body || typeof body !== 'object' || body.resourceType !== 'Bundle' || !Array.isArray(body.entry)) {
       throw new HttpError(400, 'Webhook payload must be a notification Bundle');

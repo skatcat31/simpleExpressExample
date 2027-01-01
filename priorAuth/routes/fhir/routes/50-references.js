@@ -15,9 +15,7 @@
 
 import { Router } from 'express';
 import { HttpError } from '../../../lib/errors.js';
-import { isSafeId, meta } from '../../../lib/fhir.js';
-import identity from '../../../plugins/identity.js';
-import store from '../../../plugins/store.js';
+import { isSafeId, meta } from '../fhir.service.js';
 
 const router = Router();
 
@@ -34,6 +32,7 @@ function requireId(param) {
 
 router.get('/Patient/:id', async (req, res, next) => {
   try {
+    const { identity } = req.app.locals.plugins;
     const auth = req.auth;
     identity.requireScope(auth, 'member.read');
     const id = requireId(req.params.id);
@@ -63,6 +62,7 @@ router.get('/Patient/:id', async (req, res, next) => {
 
 router.get('/Coverage/:id', async (req, res, next) => {
   try {
+    const { identity, store } = req.app.locals.plugins;
     const auth = req.auth;
     identity.requireScope(auth, 'member.read');
     const id = requireId(req.params.id);
@@ -116,6 +116,7 @@ router.get('/Coverage/:id', async (req, res, next) => {
 
 router.get('/PractitionerRole/:id', async (req, res, next) => {
   try {
+    const { identity, store } = req.app.locals.plugins;
     const auth = req.auth;
     identity.requireScope(auth, 'pa.inquire');
     const id = requireId(req.params.id);
@@ -159,6 +160,7 @@ router.get('/PractitionerRole/:id', async (req, res, next) => {
 
 router.get('/Organization/:id', async (req, res, next) => {
   try {
+    const { identity } = req.app.locals.plugins;
     const auth = req.auth;
     identity.requireScope(auth, 'pa.inquire');
     const id = requireId(req.params.id);
@@ -189,6 +191,7 @@ router.get('/Organization/:id', async (req, res, next) => {
 
 router.get('/Practitioner/:id', async (req, res, next) => {
   try {
+    const { identity, store } = req.app.locals.plugins;
     const auth = req.auth;
     identity.requireScope(auth, 'pa.inquire');
     const id = requireId(req.params.id);

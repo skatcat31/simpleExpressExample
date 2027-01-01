@@ -15,16 +15,16 @@ process.env.PA_ENC_KEY = randomBytes(32).toString('base64');
 process.env.NODE_ENV = 'test';
 process.env.SCRYPT_N = '4096';
 
-const fhir = await import('../lib/fhir.js');
-const pas = await import('../lib/pas.js');
+const fhir = await import('../routes/fhir/fhir.service.js');
+const pas = await import('../routes/fhir/pas.service.js');
 const errorsLib = await import('../lib/errors.js');
 const config = await import('../lib/config.js');
-const { validateSubmitBundle } = await import('../lib/validate-bundle.js');
+const { validateSubmitBundle } = await import('../routes/fhir/validate-bundle.service.js');
 const cryptoLib = await import('../plugins/crypto.js');
 const identity = (await import('../plugins/identity.js')).default;
 const passwords = await import('../plugins/passwords.js');
 const { AuditLog } = await import('../plugins/audit.js');
-const { subscriptionOrgIdentifiers } = (await import('../lib/notify.js')).default;
+const { subscriptionOrgIdentifiers } = (await import('../routes/fhir/notify.service.js')).default;
 const accessLogger = (await import('../middleware/00-access-logger.js')).default;
 const rateLimit = (await import('../middleware/30-rate-limit.js')).default;
 const notFound = (await import('../middleware/80-not-found.js')).default;
@@ -70,7 +70,7 @@ function mockRes() {
   };
 }
 
-// --- lib/fhir.js ----------------------------------------------------------
+// --- routes/fhir/fhir.service.js ----------------------------------------------------------
 
 test('fhir.js: id, time, meta, and reference helpers', () => {
   assert.match(fhir.fhirId(), /^[0-9a-f-]{36}$/);
@@ -262,7 +262,7 @@ test('fhir.js: resolveReference handles urn:uuid, Type/id, and junk', () => {
   assert.equal(fhir.resolveReference(entries, 'not a reference'), undefined);
 });
 
-// --- lib/pas.js -----------------------------------------------------------
+// --- routes/fhir/pas.service.js -----------------------------------------------------------
 
 test('pas.js: applyItemDecision, bumpVersion, bundles, suppressedOutcome', () => {
   const response = { id: 'resp-12345678', item: [{ itemSequence: 1 }, { itemSequence: 2 }] };
@@ -502,7 +502,7 @@ test('config.js: issuer/jwksUrl fall back to PORT when env is unset', () => {
   }
 });
 
-// --- lib/validate-bundle.js ------------------------------------------------
+// --- routes/fhir/validate-bundle.service.js ------------------------------------------------
 
 test('validate-bundle.js: structural rejections', () => {
   const cases = [
@@ -1317,7 +1317,7 @@ test('audit: entry defaults, cross-instance load, verify, and read errors', asyn
   await assert.rejects(() => directory.verify());
 });
 
-// --- lib/notify.js (subscriptionOrgIdentifiers) ------------------------------
+// --- routes/fhir/notify.service.js (subscriptionOrgIdentifiers) ------------------------------
 
 test('notify: org-identifier filter parsing', () => {
   const FILTER_URL =

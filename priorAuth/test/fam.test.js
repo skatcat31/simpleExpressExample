@@ -13,7 +13,7 @@ import { after, before, test } from 'node:test';
 import {
   EXTENSION_ITEM_TRACE_NUMBER,
   EXTENSION_SERVICE_LINE_NUMBER,
-} from '../lib/fhir.js';
+} from '../routes/fhir/fhir.service.js';
 import {
   LOINC_SYSTEM,
   PASTEMP_CODES_SYSTEM,
@@ -21,7 +21,7 @@ import {
   TASK_CODE_ATTACHMENT,
   TASK_CODE_QUESTIONNAIRE,
   X12_ATTACHMENT_REPORT_TYPE_SYSTEM,
-} from '../lib/fam.js';
+} from '../routes/fhir/fam.service.js';
 import {
   TRN_SYSTEM,
   buildInquiryBundle,
