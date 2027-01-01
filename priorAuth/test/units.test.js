@@ -29,7 +29,7 @@ const accessLogger = (await import('../middleware/00-access-logger.js')).default
 const rateLimit = (await import('../middleware/30-rate-limit.js')).default;
 const notFound = (await import('../middleware/80-not-found.js')).default;
 const mainErrors = (await import('../middleware/90-errors.js')).default;
-const fhirErrors = (await import('../fhir/middleware/90-errors.js')).default;
+const fhirErrors = (await import('../routes/fhir/middleware/90-errors.js')).default;
 const { buildSubmitBundle, SUPPORTING_INFO_CATEGORY, UUIDS, MEMBER_ID_SYSTEM } = await import('./helpers.js');
 
 after(async () => {

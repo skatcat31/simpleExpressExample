@@ -41,7 +41,7 @@ export function publicBaseUrl() {
   return `http://localhost:${effectivePort}`;
 }
 
-// The FHIR sub-app is mounted at /fhir/R4; error handling uses this to decide
+// The FHIR domain is mounted at /fhir/R4; error handling uses this to decide
 // between OperationOutcome and plain JSON error bodies.
 export function isFhirPath(url) {
   return typeof url === 'string' && url.startsWith('/fhir/R4');

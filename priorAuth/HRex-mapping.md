@@ -67,8 +67,8 @@ signed ES256, JSON-only encodings. No certification claims are made.
   to submit, decide, update, inquire about, or notify about a PA request.
 - *Responder constrains scope of access*: the role/scope model plus office and
   member ownership checks are exactly this — responders (here, the example
-  server) decide who sees what (`fhir/middleware/10-auth.js`,
-  `fhir/routes/20-claim.js` entitlement checks).
+  server) decide who sees what (`routes/fhir/middleware/10-auth.js`,
+  `routes/fhir/routes/20-claim.js` entitlement checks).
 - *Minimum necessary*: entitlement failures are existence-hidden (404 /
   suppressed inquiry entries), never a data leak; audit entries carry
   identifiers only, never PHI (`plugins/audit.js` header comment).
@@ -101,7 +101,7 @@ there is no partner policy to honor.
 | FHIR Security topic | This example |
 | --- | --- |
 | Communication security | TLS is a deployment concern (README security model + HRex sec-9 note); the demo binds plain HTTP on localhost only. |
-| Authentication | ES256-only JWT allowlist; issuer/audience/expiry/signature verified per request against a configured JWKS (`plugins/tokens.js`, `fhir/middleware/10-auth.js`). |
+| Authentication | ES256-only JWT allowlist; issuer/audience/expiry/signature verified per request against a configured JWKS (`plugins/tokens.js`, `routes/fhir/middleware/10-auth.js`). |
 | Authorization / access control | Role + scope checks with a fail-closed per-role scope ceiling; per-request re-verification of provider↔office, office↔plan, member↔pay-span links; existence-hiding 404s; ClaimUpdate identity binding to the stored claim (AGENTS.md hard rules). |
 | Audit | Hash-chained JSONL audit log with encrypted tail anchor; every mutation and every auth failure recorded (`plugins/audit.js`); `npm run verify-data` verifies the chain. |
 | Digital signatures | Not used for resources (the example has no resource-signing story); the IdP signing key exists solely to sign JWTs and is stored encrypted, fail-closed. |

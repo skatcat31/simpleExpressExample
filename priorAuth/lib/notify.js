@@ -16,7 +16,7 @@
 // identifiers only.
 //
 // SSRF guard: endpoints are only accepted at Subscription creation time
-// and only for this server's own origin(s) — see fhir/routes/40-subscription.js.
+// and only for this server's own origin(s) — see routes/fhir/routes/40-subscription.js.
 // channel.header values are stored but NOT replayed on delivery (documented
 // deviation — the demo has no consumer for them and replaying client-chosen
 // headers on a server-originated request is an avoidable surface).

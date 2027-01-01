@@ -1,43 +1,13 @@
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
-import { Router } from 'express';
-import swaggerUi from 'swagger-ui-express';
+// Docs domain root — mounts at / (serves /openapi.json and /docs).
+//
+// Self-mounting per the simpleexpress domain-architecture skill: the recursive
+// createApp loads this folder's routes/ and middleware/ conventions onto a
+// fresh Router; docs.service.js (colocated handler) is never scanned.
 
-const spec = JSON.parse(
-  readFileSync(path.join(import.meta.dirname, '..', '..', 'openapi.json'), 'utf8'),
-);
+import { Router } from 'express';
+import { createApp } from 'simpleexpress';
 
 const router = Router();
+await createApp(router, import.meta.dirname);
 
-router.get('/openapi.json', (req, res) => {
-  const document = structuredClone(spec);
-  const baseUrl = `${req.protocol}://${req.get('host')}`;
-  document.components.securitySchemes.petstore_auth.flows.implicit.authorizationUrl = `${baseUrl}/api/v3/oauth/authorize`;
-  res.json(document);
-});
-
-router.use((req, res, next) => {
-  if (req.method === 'GET' && req.path === '/docs') {
-    res.redirect('/docs/');
-    return;
-  }
-  next();
-});
-
-router.use(
-  '/docs',
-  swaggerUi.serveWithOptions({ redirect: false }),
-  swaggerUi.setup(null, {
-    swaggerOptions: {
-      url: '/openapi.json',
-      persistAuthorization: true,
-      validatorUrl: null,
-      oauth2RedirectUrl: '/docs/oauth2-redirect.html',
-    },
-  }),
-);
-
-export default {
-  path: '/',
-  router,
-};
+export default { path: '/', router };

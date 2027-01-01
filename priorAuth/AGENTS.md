@@ -38,10 +38,10 @@ gitignored `data/`.
 
 - **Encryption is fail-closed.** Never make `PA_ENC_KEY` optional, never write
   unencrypted records, and never silently replace a corrupt IdP signing key
-  (`idp/plugins/signing.js` fails loudly on purpose).
+  (`routes/idp/signing.js` fails loudly on purpose).
 - **ClaimUpdates bind to the stored claim.** The update bundle's patient and
   insurer must equal the stored claim's member/payer (`bindUpdateIdentity` in
-  `fhir/routes/20-claim.js`), and changed items are re-validated against the
+  `routes/fhir/routes/20-claim.js`), and changed items are re-validated against the
   STORED member/plan (`validateUpdatedItems`), never the bundle's asserted
   context. Do not route updates back through `resolveClaimContext` — that was
   the context-swap vulnerability (`test/authorization.test.js` pins it).
@@ -54,7 +54,7 @@ gitignored `data/`.
   office may update/cancel (X12 278 trading-partner model); the provider stays
   bound to the authenticated submitter and the audit entry records the actual
   actor. This is intended (documented deviation), not a bug.
-- **Scope ceiling is fail-closed.** `fhir/middleware/10-auth.js` rejects tokens
+- **Scope ceiling is fail-closed.** `routes/fhir/middleware/10-auth.js` rejects tokens
   whose `scope` claim exceeds `SCOPES_BY_ROLE[role]` with 401; subsets stay
   valid. Don't relax it to a per-route check.
 - **Never echo the Host header.** Response `fullUrl`s come from
@@ -173,7 +173,7 @@ gitignored `data/`.
   copied — the store stays the truth. ClaimUpdates never mutate or add
   attachments.
 - **Revocation is checked on every authenticated request.**
-  `fhir/middleware/10-auth.js` consults the `revokedTokens` denylist right
+  `routes/fhir/middleware/10-auth.js` consults the `revokedTokens` denylist right
   after signature verification (401 + `auth.failed` audit). Never move the
   check before signature verification (only IdP-signed tokens can be on the
   list) and never cache it.

@@ -58,6 +58,6 @@ test('a malformed signing key record is rejected, not regenerated', async () => 
   await writeFile(keyFile, encryptString(JSON.stringify({ kid: 'only-a-kid' })), 'utf8');
 
   // A fresh module instance (cache-busted import) so `cached` is not reused.
-  const signing = (await import('../idp/plugins/signing.js?malformed=1')).default;
+  const signing = (await import('../routes/idp/signing.js?malformed=1')).default;
   await assert.rejects(() => signing.getJwks(), /malformed signing key record/);
 });

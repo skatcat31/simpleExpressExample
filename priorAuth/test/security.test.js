@@ -216,7 +216,7 @@ test('audit log: tampering breaks the hash chain', async () => {
 });
 
 test('FHIR error handler: empty-body 5XX (§spec-39), expressions, headersSent passthrough', async () => {
-  const { default: handler } = await import('../fhir/middleware/90-errors.js');
+  const { default: handler } = await import('../routes/fhir/middleware/90-errors.js');
 
   // §spec-39: 5XX carries NO OperationOutcome — empty body, status only.
   const res = mockRes();
