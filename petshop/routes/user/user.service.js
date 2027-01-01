@@ -1,6 +1,3 @@
-import { hashPassword } from '../../plugins/passwords.js';
-import { sanitizeUser } from '../../plugins/respond.js';
-
 const MIN_PASSWORD_LENGTH = 8;
 // Fields a client may set when creating an account. Everything else (id,
 // deleted markers, unknown keys) is stripped: no mass assignment.
@@ -51,7 +48,7 @@ function unauthorized(respond, req, res) {
 
 export async function createUser(req, res, next) {
   try {
-    const { store, respond } = req.app.locals.plugins;
+    const { passwords, store, respond } = req.app.locals.plugins;
     if (!validUserBody(req.body)) {
       respond.sendError(req, res, 400, { message: 'Invalid input' });
       return;
@@ -73,12 +70,12 @@ export async function createUser(req, res, next) {
     const user = {
       username: input.username,
       id: await store.nextId('users'),
-      password: await hashPassword(input.password),
+      password: await passwords.hashPassword(input.password),
       ...pickFields(input, USER_CREATE_FIELDS),
     };
 
     await store.put('users', user.username, user);
-    respond.send(req, res, 200, sanitizeUser(user), 'User');
+    respond.send(req, res, 200, respond.sanitizeUser(user), 'User');
   } catch (error) {
     next(error);
   }
@@ -86,7 +83,7 @@ export async function createUser(req, res, next) {
 
 export async function createUsersWithListInput(req, res, next) {
   try {
-    const { store, respond } = req.app.locals.plugins;
+    const { passwords, store, respond } = req.app.locals.plugins;
     // Bulk account creation requires an authenticated session.
     if (!req.session) {
       unauthorized(respond, req, res);
@@ -117,14 +114,14 @@ export async function createUsersWithListInput(req, res, next) {
       const user = {
         username: item.username,
         id: nextId,
-        password: await hashPassword(item.password),
+        password: await passwords.hashPassword(item.password),
         ...pickFields(item, USER_CREATE_FIELDS),
       };
       nextId += 1;
       await store.put('users', user.username, user);
       created.push(user);
     }
-    respond.send(req, res, 200, sanitizeUser(created[0]), 'User');
+    respond.send(req, res, 200, respond.sanitizeUser(created[0]), 'User');
   } catch (error) {
     next(error);
   }
@@ -147,7 +144,7 @@ export async function getUserByName(req, res, next) {
       notFound(respond, req, res);
       return;
     }
-    respond.send(req, res, 200, sanitizeUser(user), 'User');
+    respond.send(req, res, 200, respond.sanitizeUser(user), 'User');
   } catch (error) {
     next(error);
   }
@@ -155,7 +152,7 @@ export async function getUserByName(req, res, next) {
 
 export async function updateUser(req, res, next) {
   try {
-    const { store, respond } = req.app.locals.plugins;
+    const { passwords, store, respond } = req.app.locals.plugins;
     if (!req.session) {
       unauthorized(respond, req, res);
       return;
@@ -187,7 +184,7 @@ export async function updateUser(req, res, next) {
         respond.sendError(req, res, 400, { message: 'Invalid input' });
         return;
       }
-      update.password = await hashPassword(req.body.password);
+      update.password = await passwords.hashPassword(req.body.password);
     }
 
     const updated = { ...existing, ...update, username };
