@@ -13,14 +13,14 @@
 // 36-task.js), which appends the resource to the claim's attachments and
 // flips the Task to completed.
 
-import { publicBaseUrl } from './config.js';
-import { HttpError } from './errors.js';
+import { publicBaseUrl } from '../../lib/config.js';
+import { HttpError } from '../../lib/errors.js';
 import {
   EXTENSION_ITEM_TRACE_NUMBER,
   EXTENSION_SERVICE_LINE_NUMBER,
   fhirId,
   nowIso,
-} from './fhir.js';
+} from './fhir.service.js';
 
 export const PASTEMP_CODES_SYSTEM =
   'http://hl7.org/fhir/us/davinci-pas/CodeSystem/PASTempCodes';

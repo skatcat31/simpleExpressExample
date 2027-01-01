@@ -62,10 +62,10 @@ gitignored `data/`.
   localhost). Same for anything derived from request-supplied origins.
 - **Member identifiers match on (system, value).** `identity.findMemberByMemberId`
   requires both; a bare value lookup was an identifier-collision vulnerability.
-- **Route ids go through `isSafeId`** (`lib/fhir.js`): the FHIR id regex plus
+- **Route ids go through `isSafeId`** (`routes/fhir/fhir.service.js`): the FHIR id regex plus
   rejection of `.`/`..`, so traversal shapes answer 404/400 instead of
   surfacing store-layer 500s. The `patient` search parameter uses it too.
-- **Validator pipeline contract.** `lib/validate-bundle.js` is the single gate
+- **Validator pipeline contract.** `routes/fhir/validate-bundle.service.js` is the single gate
   for `$submit`/`$inquiry` bundle shape: pure functions (`validateSubmitBundle`
   → `{claim, entries, isUpdate, targetId}`, `validateInquiryBundle` → request
   list) that run FIRST — right after the scope check, before any store read or
@@ -144,7 +144,7 @@ gitignored `data/`.
   filter requirement or replay `channel.header` on delivery.
 - **FAM tasks are payer-created, provider-completed.** `$review`
   pend-with-request creates one `profile-task`-shaped Task per request type
-  (§ainfo-7, `lib/fam.js`): PWK01 codes (X12 755 — system enforced, codes
+  (§ainfo-7, `routes/fhir/fam.service.js`): PWK01 codes (X12 755 — system enforced, codes
   shape-only, the IG value set ships no expansion), LOINC attachment codes
   (enforced against the shipped value set), and the single 102089-0 whose
   TRN (item-level `itemTraceNumber`, else the claim TRN) is the DTR context

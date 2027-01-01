@@ -14,9 +14,6 @@
 import Ajv from 'ajv';
 import { Router } from 'express';
 import { HttpError } from '../../../lib/errors.js';
-import audit from '../../../plugins/audit.js';
-import store from '../../../plugins/store.js';
-import { verifyRawToken } from '../../../plugins/tokens.js';
 
 const ajv = new Ajv({ allErrors: false });
 const revokeSchema = ajv.compile({
@@ -30,7 +27,8 @@ const revokeSchema = ajv.compile({
 
 // Lazy purge: drop denylist entries whose token has naturally expired, so
 // the collection cannot grow without bound. Runs on every revocation.
-async function purgeExpired(nowSeconds) {
+async function purgeExpired(nowSeconds, plugins) {
+  const { store } = plugins;
   for (const entry of await store.list('revokedTokens')) {
     if (
       typeof entry?.jti === 'string' &&
@@ -46,6 +44,7 @@ const router = Router();
 
 router.post('/', async (req, res, next) => {
   try {
+    const { audit, store, tokens } = req.app.locals.plugins;
     if (!revokeSchema(req.body)) {
       throw new HttpError(400, 'A "token" string is required', {
         oauthError: 'invalid_request',
@@ -54,7 +53,7 @@ router.post('/', async (req, res, next) => {
 
     let payload;
     try {
-      payload = await verifyRawToken(req.body.token);
+      payload = await tokens.verifyRawToken(req.body.token);
     } catch {
       // Invalid, forged, or already-expired tokens answer 400 (RFC 7009):
       // nothing was denylisted, and the response never explains why.
@@ -63,7 +62,7 @@ router.post('/', async (req, res, next) => {
       });
     }
 
-    await purgeExpired(Math.floor(Date.now() / 1000));
+    await purgeExpired(Math.floor(Date.now() / 1000), req.app.locals.plugins);
     await store.put('revokedTokens', payload.jti, {
       jti: payload.jti,
       exp: payload.exp,

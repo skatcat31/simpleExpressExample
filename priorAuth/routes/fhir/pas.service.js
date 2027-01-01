@@ -14,12 +14,12 @@ import {
   meta,
   nowIso,
   reviewActionExtension,
-} from './fhir.js';
+} from './fhir.service.js';
 
 export const ADJUDICATION_SYSTEM = 'http://terminology.hl7.org/CodeSystem/adjudication';
 
 // Simplified review decisions used by this example (documented in README),
-// mapped to X12 306 review action codes in lib/fhir.js:
+// mapped to X12 306 review action codes in fhir.service.js:
 // approved→A1, denied→A3, pended→A4, modify→A6 (§spec-36), cancelled→C.
 export const REVIEW_PENDED = 'pended';
 export const REVIEW_APPROVED = 'approved';

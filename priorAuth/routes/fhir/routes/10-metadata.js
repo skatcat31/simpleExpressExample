@@ -3,7 +3,7 @@
 // supports (including the example-specific $review).
 
 import { Router } from 'express';
-import { buildCapabilityStatement } from '../../../lib/capability.js';
+import { buildCapabilityStatement } from '../capability.service.js';
 
 const router = Router();
 

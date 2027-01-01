@@ -14,13 +14,10 @@
 import { Router } from 'express';
 import { publicBaseUrl } from '../../../lib/config.js';
 import { HttpError } from '../../../lib/errors.js';
-import { etagFor, fhirId, isSafeId, nowIso } from '../../../lib/fhir.js';
-import { LOINC_SYSTEM } from '../../../lib/fam.js';
-import { bumpVersion, searchBundle } from '../../../lib/pas.js';
-import { buildNextLink, parsePagination } from '../../../lib/search-params.js';
-import audit from '../../../plugins/audit.js';
-import identity from '../../../plugins/identity.js';
-import store from '../../../plugins/store.js';
+import { etagFor, fhirId, isSafeId, nowIso } from '../fhir.service.js';
+import { LOINC_SYSTEM } from '../fam.service.js';
+import { bumpVersion, searchBundle } from '../pas.service.js';
+import { buildNextLink, parsePagination } from '../search-params.service.js';
 
 const router = Router();
 
@@ -47,6 +44,7 @@ function parseReferenceIdParam(value, typeName) {
 
 router.get('/', async (req, res, next) => {
   try {
+    const { identity, store } = req.app.locals.plugins;
     const auth = req.auth;
     identity.requireScope(auth, 'pa.inquire');
     const all = await store.list('tasks');
@@ -95,6 +93,7 @@ router.get('/', async (req, res, next) => {
 
 router.get('/:id', async (req, res, next) => {
   try {
+    const { identity, store } = req.app.locals.plugins;
     const auth = req.auth;
     identity.requireScope(auth, 'pa.inquire');
     const id = req.params.id;
@@ -137,6 +136,7 @@ router.get('/:id', async (req, res, next) => {
 // ($inquiry) or the task.
 router.post('/:id/$submit-attachment', async (req, res, next) => {
   try {
+    const { audit, identity, store } = req.app.locals.plugins;
     const auth = req.auth;
     identity.requireScope(auth, 'pa.submit');
 

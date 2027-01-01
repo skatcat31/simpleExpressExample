@@ -31,11 +31,8 @@ import {
   fhirId,
   isSafeId,
   nowIso,
-} from '../../../lib/fhir.js';
-import { searchBundle } from '../../../lib/pas.js';
-import audit from '../../../plugins/audit.js';
-import identity from '../../../plugins/identity.js';
-import store from '../../../plugins/store.js';
+} from '../fhir.service.js';
+import { searchBundle } from '../pas.service.js';
 
 const router = Router();
 
@@ -124,7 +121,8 @@ function parseOrgFilterCriteria(body) {
 // system. Here the sending system identifier is the creator's office
 // organization identifier — the same value validated against submitted
 // claims' TransmissionIdentifiers (§spec-58 capture).
-async function assertOwnSendingSystem(auth, orgIdentifiers) {
+async function assertOwnSendingSystem(auth, orgIdentifiers, plugins) {
+  const { identity } = plugins;
   const ownIdentifier = await identity.getOrganizationIdentifier(auth.officeId);
   if (typeof ownIdentifier !== 'string' || ownIdentifier === '') {
     // Server-side misconfiguration, never a client error: fail loudly.
@@ -157,7 +155,7 @@ function assertFullResourceContent(channel) {
 // Validate a create/update body and build the stored Subscription resource
 // (server-assigned id; everything else as sent, normalized where the
 // profile fixes it). Shared by POST and PUT so both enforce §spec-57.
-async function buildSubscriptionResource(body, auth, id) {
+async function buildSubscriptionResource(body, auth, id, plugins) {
   if (!body || typeof body !== 'object' || body.resourceType !== 'Subscription') {
     throw new HttpError(400, 'A Subscription resource is required', {
       issueCode: 'required',
@@ -194,7 +192,7 @@ async function buildSubscriptionResource(body, auth, id) {
     );
   }
   const orgIdentifiers = parseOrgFilterCriteria(body);
-  await assertOwnSendingSystem(auth, orgIdentifiers);
+  await assertOwnSendingSystem(auth, orgIdentifiers, plugins);
 
   // Channel (§spec-56: rest-hook only).
   const channel = body.channel;
@@ -266,10 +264,12 @@ async function buildSubscriptionResource(body, auth, id) {
 
 router.post('/', async (req, res, next) => {
   try {
+    const plugins = req.app.locals.plugins;
+    const { audit, identity, store } = plugins;
     const auth = req.auth;
     identity.requireScope(auth, 'pa.subscribe');
     const id = fhirId();
-    const { resource, orgIdentifiers } = await buildSubscriptionResource(req.body, auth, id);
+    const { resource, orgIdentifiers } = await buildSubscriptionResource(req.body, auth, id, plugins);
     const record = {
       id,
       resource,
@@ -299,6 +299,7 @@ router.post('/', async (req, res, next) => {
 
 router.get('/', async (req, res, next) => {
   try {
+    const { identity, store } = req.app.locals.plugins;
     const auth = req.auth;
     identity.requireScope(auth, 'pa.subscribe');
     const all = await store.list('subscriptions');
@@ -311,6 +312,7 @@ router.get('/', async (req, res, next) => {
 
 router.get('/:id', async (req, res, next) => {
   try {
+    const { identity, store } = req.app.locals.plugins;
     const auth = req.auth;
     identity.requireScope(auth, 'pa.subscribe');
     const id = req.params.id;
@@ -332,6 +334,8 @@ router.get('/:id', async (req, res, next) => {
 // survive; the resource itself is replaced.
 router.put('/:id', async (req, res, next) => {
   try {
+    const plugins = req.app.locals.plugins;
+    const { audit, identity, store } = plugins;
     const auth = req.auth;
     identity.requireScope(auth, 'pa.subscribe');
     const id = req.params.id;
@@ -342,7 +346,7 @@ router.put('/:id', async (req, res, next) => {
     if (!record || record.state.createdBy !== auth.account.id) {
       throw new HttpError(404, 'Subscription not found');
     }
-    const { resource, orgIdentifiers } = await buildSubscriptionResource(req.body, auth, id);
+    const { resource, orgIdentifiers } = await buildSubscriptionResource(req.body, auth, id, plugins);
     record.resource = resource;
     record.state.orgIdentifiers = orgIdentifiers;
     await store.put('subscriptions', id, record);
@@ -361,6 +365,7 @@ router.put('/:id', async (req, res, next) => {
 
 router.delete('/:id', async (req, res, next) => {
   try {
+    const { audit, identity, store } = req.app.locals.plugins;
     const auth = req.auth;
     identity.requireScope(auth, 'pa.subscribe');
     const id = req.params.id;

@@ -600,7 +600,8 @@ test('deleted payer org or member record invalidates outstanding tokens', async 
 // --- subscription delivery failures ---------------------------------------------
 
 test('subscription delivery failures are tolerated and audited', async () => {
-  const { notifyClaimResponseUpdate } = (await import('../lib/notify.js')).default;
+  const { notifyClaimResponseUpdate } = (await import('../routes/fhir/notify.service.js')).default;
+  const audit = (await import('../plugins/audit.js')).default;
   const FILTER_URL =
     'http://hl7.org/fhir/uv/subscriptions-backport/StructureDefinition/backport-filter-criteria';
   const TOPIC = 'http://hl7.org/fhir/us/davinci-pas/SubscriptionTopic/PASSubscriptionTopic';
@@ -665,13 +666,13 @@ test('subscription delivery failures are tolerated and audited', async () => {
       type: 'collection',
       entry: [{ fullUrl: 'urn:uuid:0e24fae6-52f9-42a8-aad4-6ac5f35ce3d2', resource: { resourceType: 'ClaimResponse' } }],
     };
-    const targeted = await notifyClaimResponseUpdate(claimRecord, responseBundle);
+    const targeted = await notifyClaimResponseUpdate(claimRecord, responseBundle, { audit, store });
     assert.equal(targeted, 4);
     // Connection refused and non-2xx outcomes are audited, never thrown.
 
     // A claim without TransmissionIdentifiers has no sending system: zero
     // subscriptions are targeted (documented deviation).
-    const untargeted = await notifyClaimResponseUpdate({ state: {} }, responseBundle);
+    const untargeted = await notifyClaimResponseUpdate({ state: {} }, responseBundle, { audit, store });
     assert.equal(untargeted, 0);
   } finally {
     await store.delete('subscriptions', 'sub-delivery-fail');

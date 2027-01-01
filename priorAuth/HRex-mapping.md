@@ -106,7 +106,7 @@ there is no partner policy to honor.
 | Audit | Hash-chained JSONL audit log with encrypted tail anchor; every mutation and every auth failure recorded (`plugins/audit.js`); `npm run verify-data` verifies the chain. |
 | Digital signatures | Not used for resources (the example has no resource-signing story); the IdP signing key exists solely to sign JWTs and is stored encrypted, fail-closed. |
 | Attachments | Body size hard-limited (64kb, `middleware/10-body.js`); subscription delivery is SSRF-guarded to the server's own origin. |
-| Input validation | Ajv schemas on every body; the strict bundle validation pipeline for `$submit`/`$inquiry`/ClaimUpdate (`lib/validate-bundle.js`); traversal-safe id shapes before they reach the store (`isSafeId`). |
+| Input validation | Ajv schemas on every body; the strict bundle validation pipeline for `$submit`/`$inquiry`/ClaimUpdate (`routes/fhir/validate-bundle.service.js`); traversal-safe id shapes before they reach the store (`isSafeId`). |
 
 FHIR Implementer's Safety checklist, mapped:
 

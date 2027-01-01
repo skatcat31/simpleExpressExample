@@ -16,8 +16,8 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { SEED_DATES } from '../lib/seed-data.js';
-import { EXTENSION_REVIEW_ACTION, EXTENSION_REVIEW_ACTION_CODE } from '../lib/fhir.js';
-import { LOINC_SYSTEM } from '../lib/fam.js';
+import { EXTENSION_REVIEW_ACTION, EXTENSION_REVIEW_ACTION_CODE } from '../routes/fhir/fhir.service.js';
+import { LOINC_SYSTEM } from '../routes/fhir/fam.service.js';
 import {
   PAS_EXT,
   buildInquiryBundle,

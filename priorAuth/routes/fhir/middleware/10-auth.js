@@ -17,13 +17,9 @@
 
 import { HttpError } from '../../../lib/errors.js';
 import { SCOPES_BY_ROLE } from '../../../lib/config.js';
-import audit from '../../../plugins/audit.js';
-import identity from '../../../plugins/identity.js';
-import store from '../../../plugins/store.js';
-import { verifyAccessToken } from '../../../plugins/tokens.js';
 
-async function auditFailure(payload, reason) {
-  await audit
+async function auditFailure(payload, reason, plugins) {
+  await plugins.audit
     .record({
       actor: { sub: payload?.sub ?? 'anonymous', role: payload?.role ?? 'unknown' },
       action: 'auth.failed',
@@ -42,27 +38,30 @@ export default {
         return;
       }
 
-      const payload = await verifyAccessToken(req.get('authorization'));
+      const plugins = req.app.locals.plugins;
+      const { identity, store, tokens } = plugins;
+
+      const payload = await tokens.verifyAccessToken(req.get('authorization'));
 
       // Revocation denylist (POST /idp/revoke): jti is denylisted until the
       // token's natural expiry. Checked after signature verification, so only
       // tokens the IdP actually signed can ever be on this list. (verifyRawToken
       // guarantees a non-empty jti.)
       if (await store.has('revokedTokens', payload.jti)) {
-        await auditFailure(payload, 'revoked');
+        await auditFailure(payload, 'revoked', plugins);
         throw new HttpError(401, 'Token has been revoked', { issueCode: 'unknown' });
       }
 
       const account = await store.get('accounts', payload.sub);
       if (!account || account.status !== 'active') {
-        await auditFailure(payload, 'denied-unknown-account');
+        await auditFailure(payload, 'denied-unknown-account', plugins);
         throw new HttpError(401, 'Invalid or expired token', { issueCode: 'unknown' });
       }
 
       const scopesByRole = SCOPES_BY_ROLE[payload.role];
       if (!scopesByRole || account.role !== payload.role) {
         // Token role no longer matches the account (stale or forged claim).
-        await auditFailure(payload, 'denied-role-mismatch');
+        await auditFailure(payload, 'denied-role-mismatch', plugins);
         throw new HttpError(401, 'Invalid or expired token', { issueCode: 'unknown' });
       }
 
@@ -71,7 +70,7 @@ export default {
       // scopes the role is allowed. Defense in depth against a compromised or
       // misconfigured IdP issuing over-broad tokens; subsets stay valid.
       if (scopes.some((scope) => !scopesByRole.includes(scope))) {
-        await auditFailure(payload, 'denied-scope-escalation');
+        await auditFailure(payload, 'denied-scope-escalation', plugins);
         throw new HttpError(401, 'Invalid or expired token', { issueCode: 'unknown' });
       }
 
@@ -83,7 +82,7 @@ export default {
         (payload.role === 'payerReviewer' && payload.payer === links.payerOrgId) ||
         (payload.role === 'member' && payload.member === links.memberId);
       if (!claimsMatch) {
-        await auditFailure(payload, 'denied-link-claims-mismatch');
+        await auditFailure(payload, 'denied-link-claims-mismatch', plugins);
         throw new HttpError(401, 'Invalid or expired token', { issueCode: 'unknown' });
       }
 
@@ -95,7 +94,7 @@ export default {
       if (payload.role === 'provider') {
         const link = await identity.getActiveProviderLink(links.practitionerId, links.officeId);
         if (!link) {
-          await auditFailure(payload, 'denied-office-link-inactive');
+          await auditFailure(payload, 'denied-office-link-inactive', plugins);
           throw new HttpError(403, 'Your provider-office link is no longer active', {
             issueCode: 'forbidden',
           });
@@ -105,7 +104,7 @@ export default {
       } else if (payload.role === 'payerReviewer') {
         const org = await identity.getOrganization(links.payerOrgId);
         if (!org) {
-          await auditFailure(payload, 'denied-payer-org-missing');
+          await auditFailure(payload, 'denied-payer-org-missing', plugins);
           throw new HttpError(403, 'Your payer organization is no longer known', {
             issueCode: 'forbidden',
           });
@@ -114,7 +113,7 @@ export default {
       } else {
         const member = await identity.getMember(links.memberId);
         if (!member) {
-          await auditFailure(payload, 'denied-member-missing');
+          await auditFailure(payload, 'denied-member-missing', plugins);
           throw new HttpError(403, 'Your member record is no longer known', {
             issueCode: 'forbidden',
           });

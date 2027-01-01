@@ -14,7 +14,7 @@ import {
   EXTENSION_REVIEW_ACTION,
   EXTENSION_REVIEW_ACTION_CODE,
   X12_REVIEW_ACTION_SYSTEM,
-} from '../lib/fhir.js';
+} from '../routes/fhir/fhir.service.js';
 import {
   buildSubmitBundle,
   bootApp,

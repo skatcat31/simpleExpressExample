@@ -18,6 +18,10 @@ import {
   importJWK,
 } from 'jose';
 import { TOKEN_TTL_SECONDS, audience, issuer } from '../../lib/config.js';
+// Direct plugin imports are the one documented exception to the
+// req.app.locals.plugins convention: this module sets up the IdP signing key
+// at import time, before any request exists, and resolveDataDir is a
+// standalone export that the store singleton does not expose.
 import { decryptString, encryptString } from '../../plugins/crypto.js';
 import { resolveDataDir } from '../../plugins/store.js';
 
