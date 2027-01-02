@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>shiptrack — track a parcel</title>
+</head>
+<body>
+  <main>
+    <h1>Track a parcel</h1>
+    <% if (error) { %>
+    <p class="error" role="alert"><%= error %></p>
+    <% } %>
+    <form action="/t" method="get">
+      <label for="trackingNumber">Tracking number</label>
+      <input id="trackingNumber" name="trackingNumber" type="text" autocomplete="off"
+             placeholder="ST-0123ABCDEF" required>
+      <button type="submit">Track</button>
+    </form>
+    <p><a href="/t">shiptrack</a> — a minimal example built on SimpleExpress.</p>
+  </main>
+</body>
+</html>

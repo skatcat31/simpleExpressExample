@@ -1,0 +1,45 @@
+{
+  "name": "shiptrack-example",
+  "version": "0.1.0",
+  "description": "A parcel-tracking API example of the Simple Express autoloader with a minimal HTML surface",
+  "type": "module",
+  "main": "index.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node index.js",
+    "test": "node --test",
+    "test:coverage": "c8 node --test",
+    "lint": "eslint ."
+  },
+  "repository": {
+    "url": "git+https://github.com/skatcat31/simpleExpressExample.git",
+    "type": "git+https"
+  },
+  "keywords": [
+    "simple",
+    "express",
+    "example",
+    "parcel",
+    "tracking",
+    "webhooks"
+  ],
+  "author": "Robert Mennell",
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/skatcat31/simpleExpressExample/issues"
+  },
+  "homepage": "https://github.com/skatcat31/simpleExpressExample#readme",
+  "dependencies": {
+    "ejs": "^3.1.10",
+    "express": "^5.3.0",
+    "simpleexpress": "^2.3.3"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "c8": "^12.0.0",
+    "eslint": "^9.39.5",
+    "globals": "^16.5.0"
+  }
+}
