@@ -53,3 +53,18 @@ Signing is optional: the owner's global git config SSH-signs commits
 unsigned commit is not broken and signing must never block or complicate one.
 Never disable or override the global signing config. Bot-generated commits
 (Dependabot, CI) are exempt — their bot identity is the attribution.
+
+## API Architecture & Domain File Organization (`simpleexpress`)
+
+Express 5 apps in this repo organize code **vertically by business domain
+inside `routes/`** using `simpleexpress` directory entries (`<domain>/index.js`)
+and recursive `createApp(Router(), ...)` mounting — never separate top-level
+`/controllers`, `/services`, or `/schemas` folders. Domain logic is colocated
+with its domain (`*.service.js`, `*.schema.js`, `*.test.js`) alongside
+per-domain `routes/` and `middleware/` folders.
+
+The full rules — directory tree, naming conventions, route patterns, and mount
+mechanics — live in the `simpleexpress-domain-architecture` skill at
+`.agents/skills/simpleexpress-domain-architecture/SKILL.md` (mirrored at
+`.claude/skills/`). That skill is the source of truth; load it whenever
+scaffolding, refactoring, or reviewing routes.
