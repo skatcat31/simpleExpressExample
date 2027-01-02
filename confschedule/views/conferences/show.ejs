@@ -1,0 +1,43 @@
+<%- include('../partials/header', { title: conference.name }) %>
+<nav class="crumbs"><a href="/">Home</a> » <span><%= conference.name %></span></nav>
+<h1><%= conference.name %></h1>
+<p class="meta"><%= conference.startDate %> to <%= conference.endDate %> · <%= conference.venue %></p>
+<p><%= conference.description %></p>
+<p class="links">
+  <a href="/conferences/<%= conference.id %>/schedule">Schedule grid</a>
+  <a href="/conferences/<%= conference.id %>/sessions/new">Submit a session</a>
+</p>
+
+<h2>Program</h2>
+<% if (program.length === 0) { %>
+<p class="empty">No published sessions yet — the schedule is being assembled.</p>
+<% } %>
+<% for (const group of program) { %>
+<h3><%= group.day %></h3>
+<table>
+  <tbody>
+    <% for (const session of group.sessions) { %>
+    <tr>
+      <td class="time"><%= session.start %>–<%= session.end %></td>
+      <td><a href="/conferences/<%= conference.id %>/sessions/<%= session.id %>"><%= session.title %></a></td>
+      <td><%= session.room %></td>
+    </tr>
+    <% } %>
+  </tbody>
+</table>
+<% } %>
+
+<h2>Speakers</h2>
+<% if (speakers.length === 0) { %>
+<p class="empty">No speakers in the published program yet.</p>
+<% } else { %>
+<ul class="cards">
+  <% for (const speaker of speakers) { %>
+  <li class="card">
+    <h2><a href="/conferences/<%= conference.id %>/speakers/<%= speaker.id %>"><%= speaker.name %></a></h2>
+    <% if (speaker.bio) { %><p><%= speaker.bio %></p><% } %>
+  </li>
+  <% } %>
+</ul>
+<% } %>
+<%- include('../partials/footer') %>

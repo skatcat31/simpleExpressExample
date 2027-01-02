@@ -1,0 +1,67 @@
+<%- include('../partials/header', { title: 'Submit a session' }) %>
+<% const errorFor = function (field) {
+  const match = errors.find(function (error) { return error.field === field; });
+  return match ? match.message : null;
+}; %>
+<nav class="crumbs"><a href="/">Home</a> » <a href="/conferences/<%= conference.id %>"><%= conference.name %></a> » <span>Submit a session</span></nav>
+<h1>Submit a session to <%= conference.name %></h1>
+<p class="meta">Submissions are public. Your session appears in the schedule once an organizer publishes it.</p>
+
+<% if (errors.length > 0) { %>
+<div class="errors" role="alert">
+  <strong>Please fix the following:</strong>
+  <ul>
+    <% for (const error of errors) { %>
+    <li><%= error.message %></li>
+    <% } %>
+  </ul>
+</div>
+<% } %>
+
+<form class="session-form" method="post" action="/conferences/<%= conference.id %>/sessions/new">
+  <label>Title
+    <input type="text" name="title" maxlength="120" value="<%= values.title %>">
+  </label>
+  <% if (errorFor('title')) { %><p class="field-error"><%= errorFor('title') %></p><% } %>
+
+  <label>Abstract
+    <textarea name="abstract" rows="5" maxlength="2000"><%= values.abstract %></textarea>
+  </label>
+  <% if (errorFor('abstract')) { %><p class="field-error"><%= errorFor('abstract') %></p><% } %>
+
+  <label>Speaker name(s) — comma-separated
+    <input type="text" name="speakerNames" value="<%= values.speakerNames %>">
+  </label>
+  <% if (errorFor('speakerNames')) { %><p class="field-error"><%= errorFor('speakerNames') %></p><% } %>
+
+  <label>Day
+    <select name="day">
+      <% for (const day of conference.days) { %>
+      <option value="<%= day %>"<% if (values.day === day) { %> selected<% } %>><%= day %></option>
+      <% } %>
+    </select>
+  </label>
+  <% if (errorFor('day')) { %><p class="field-error"><%= errorFor('day') %></p><% } %>
+
+  <label>Room
+    <select name="room">
+      <% for (const room of conference.rooms) { %>
+      <option value="<%= room %>"<% if (values.room === room) { %> selected<% } %>><%= room %></option>
+      <% } %>
+    </select>
+  </label>
+  <% if (errorFor('room')) { %><p class="field-error"><%= errorFor('room') %></p><% } %>
+
+  <label>Start time (HH:MM, 24-hour)
+    <input type="text" name="start" placeholder="09:00" value="<%= values.start %>">
+  </label>
+  <% if (errorFor('start')) { %><p class="field-error"><%= errorFor('start') %></p><% } %>
+
+  <label>End time (HH:MM, 24-hour)
+    <input type="text" name="end" placeholder="10:00" value="<%= values.end %>">
+  </label>
+  <% if (errorFor('end')) { %><p class="field-error"><%= errorFor('end') %></p><% } %>
+
+  <button type="submit">Submit session</button>
+</form>
+<%- include('../partials/footer') %>

@@ -6,6 +6,7 @@ An example library of applications built with [SimpleExpress](https://www.npmjs.
 
 - [petshop](petshop/README.md) — a Swagger Petstore 3 API with OpenAPI validation, JSON/XML support, auth, and file-based storage
 - [priorAuth](priorAuth/README.md) — a FHIR R4 prior-authorization API (Da Vinci PAS) with strict JWT identity verification, HIPAA-aligned safeguards, and encrypted file-based storage
+- [confschedule](confschedule/README.md) — a server-rendered conference schedule site with EJS views, domain-first routes, file-based JSON storage, and an organizer-gated publish workflow
 
 Every example is self-contained: `npm install` and run it from its own folder. See each example's README for details.
 

@@ -1,0 +1,46 @@
+<%- include('../partials/header', { title: conference.name + ' schedule' }) %>
+<nav class="crumbs"><a href="/">Home</a> » <a href="/conferences/<%= conference.id %>"><%= conference.name %></a> » <span>Schedule</span></nav>
+<h1><%= conference.name %> — schedule</h1>
+<p class="meta">Days × rooms. Only published sessions appear in the public schedule.</p>
+
+<nav class="day-filter" aria-label="Filter by day">
+  <a href="/conferences/<%= params.conferenceId %>/schedule"<% if (selectedDay === null) { %> aria-current="page"<% } %>>All days</a>
+  <% for (const day of conference.days) { %>
+  <a href="/conferences/<%= params.conferenceId %>/schedule?day=<%= day %>"<% if (selectedDay === day) { %> aria-current="page"<% } %>><%= day %></a>
+  <% } %>
+</nav>
+
+<% if (grid.rows.length === 0) { %>
+<p class="empty">Nothing to show for the selected filter.</p>
+<% } else { %>
+<table>
+  <thead>
+    <tr>
+      <th>Day</th>
+      <% for (const room of grid.rooms) { %>
+      <th><%= room %></th>
+      <% } %>
+    </tr>
+  </thead>
+  <tbody>
+    <% for (const row of grid.rows) { %>
+    <tr>
+      <th scope="row"><%= row.day %></th>
+      <% for (const cell of row.cells) { %>
+      <td>
+        <% if (cell.sessions.length === 0) { %>
+        <span class="free">—</span>
+        <% } else { for (const session of cell.sessions) { %>
+        <div class="slot">
+          <span class="time"><%= session.start %>–<%= session.end %></span>
+          <a href="/conferences/<%= params.conferenceId %>/sessions/<%= session.id %>"><%= session.title %></a>
+        </div>
+        <% } } %>
+      </td>
+      <% } %>
+    </tr>
+    <% } %>
+  </tbody>
+</table>
+<% } %>
+<%- include('../partials/footer') %>

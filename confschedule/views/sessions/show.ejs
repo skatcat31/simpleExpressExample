@@ -1,0 +1,31 @@
+<%- include('../partials/header', { title: session.title }) %>
+<nav class="crumbs"><a href="/">Home</a> » <a href="/conferences/<%= params.conferenceId %>"><%= conference.name %></a> » <span><%= session.title %></span></nav>
+
+<% if (flash === 'submitted') { %>
+<p class="flash" role="status">Thanks! Your session was submitted. An organizer reviews submissions — it appears in the public schedule once published.</p>
+<% } %>
+
+<h1><%= session.title %></h1>
+<p>
+  <% if (session.status === 'published') { %>
+  <span class="badge badge-published">Published</span>
+  <% } else { %>
+  <span class="badge badge-pending">Pending review — not in the public schedule yet</span>
+  <% } %>
+</p>
+<p><%= session.abstract %></p>
+<dl class="session-meta">
+  <dt>When</dt>
+  <dd><%= session.day %>, <%= session.start %>–<%= session.end %></dd>
+  <dt>Where</dt>
+  <dd><%= session.room %></dd>
+  <dt>Speakers</dt>
+  <dd>
+    <% speakers.forEach(function (speaker, index) { %><a href="/conferences/<%= params.conferenceId %>/speakers/<%= speaker.id %>"><%= speaker.name %></a><%= index < speakers.length - 1 ? ', ' : '' %><% }) %>
+  </dd>
+</dl>
+<p class="links">
+  <a href="/conferences/<%= params.conferenceId %>/schedule">Schedule grid</a>
+  <a href="/conferences/<%= params.conferenceId %>">Conference page</a>
+</p>
+<%- include('../partials/footer') %>
