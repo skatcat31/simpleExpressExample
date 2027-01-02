@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>shiptrack — <%= parcel.trackingNumber %></title>
+</head>
+<body>
+  <main>
+    <h1>Parcel <%= parcel.trackingNumber %></h1>
+    <p>Current status: <strong><%= parcel.status %></strong></p>
+    <h2>Timeline</h2>
+    <ul>
+      <% for (const event of timeline) { %>
+      <li>
+        <time datetime="<%= event.timestamp %>"><%= event.timestamp %></time>
+        — <%= event.code %>
+        <% if (event.location) { %> at <%= event.location %><% } %>
+        <% if (event.note) { %> (<%= event.note %>)<% } %>
+      </li>
+      <% } %>
+    </ul>
+    <p><a href="/t">Track another parcel</a></p>
+  </main>
+</body>
+</html>
