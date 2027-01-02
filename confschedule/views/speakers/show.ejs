@@ -1,0 +1,43 @@
+<%- include('../partials/header', { title: speaker.name }) %>
+<nav class="crumbs"><a href="/">Home</a> » <a href="/conferences/<%= params.conferenceId %>"><%= conference.name %></a> » <span><%= speaker.name %></span></nav>
+<h1><%= speaker.name %></h1>
+<% if (speaker.bio) { %>
+<p><%= speaker.bio %></p>
+<% } else { %>
+<p class="meta">No bio yet.</p>
+<% } %>
+
+<h2>Sessions at <%= conference.name %></h2>
+<% if (sessions.length === 0) { %>
+<p class="empty">No sessions listed for this speaker at this conference.</p>
+<% } else { %>
+<table>
+  <thead>
+    <tr>
+      <th>Day</th>
+      <th>Time</th>
+      <th>Room</th>
+      <th>Session</th>
+      <th>Status</th>
+    </tr>
+  </thead>
+  <tbody>
+    <% for (const session of sessions) { %>
+    <tr>
+      <td><%= session.day %></td>
+      <td class="time"><%= session.start %>–<%= session.end %></td>
+      <td><%= session.room %></td>
+      <td><a href="/conferences/<%= params.conferenceId %>/sessions/<%= session.id %>"><%= session.title %></a></td>
+      <td>
+        <% if (session.status === 'published') { %>
+        <span class="badge badge-published">Published</span>
+        <% } else { %>
+        <span class="badge badge-pending">Pending</span>
+        <% } %>
+      </td>
+    </tr>
+    <% } %>
+  </tbody>
+</table>
+<% } %>
+<%- include('../partials/footer') %>

@@ -1,0 +1,8 @@
+# Dependencies
+node_modules/
+
+# Runtime file storage (seeded JSON store)
+data/
+
+# Coverage output
+coverage/

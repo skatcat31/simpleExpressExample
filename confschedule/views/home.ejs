@@ -1,0 +1,21 @@
+<%- include('partials/header', { title: 'Upcoming conferences' }) %>
+<h1>Upcoming conferences</h1>
+<% if (conferences.length === 0) { %>
+<p class="empty">No upcoming conferences right now — check back soon.</p>
+<% } else { %>
+<ul class="cards">
+  <% for (const conference of conferences) { %>
+  <li class="card">
+    <h2><a href="/conferences/<%= conference.id %>"><%= conference.name %></a></h2>
+    <p class="meta"><%= conference.startDate %> to <%= conference.endDate %> · <%= conference.venue %></p>
+    <p><%= conference.description %></p>
+    <p class="links">
+      <a href="/conferences/<%= conference.id %>">Details</a>
+      <a href="/conferences/<%= conference.id %>/schedule">Schedule</a>
+      <a href="/conferences/<%= conference.id %>/sessions/new">Submit a session</a>
+    </p>
+  </li>
+  <% } %>
+</ul>
+<% } %>
+<%- include('partials/footer') %>
